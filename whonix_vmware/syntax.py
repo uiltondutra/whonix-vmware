@@ -1,5 +1,5 @@
 """Readers for the configuration formats the guest checks parse: Tor's
-torrc and systemd units."""
+torrc, systemd units, and whole-line-comment formats (ifupdown, sysctl.d)."""
 
 from __future__ import annotations
 
@@ -47,6 +47,23 @@ def systemd_lines(text: str) -> list[str]:
             lines.append(line)
         pending = ""
     if pending.strip():
+        lines.append(pending.strip())
+    return lines
+
+
+def whole_line_config(text: str, markers: tuple[str, ...] = ("#",), join: bool = True) -> list[str]:
+    """Lines of a format whose comments are whole lines only (ifupdown,
+    sysctl.d): a "#" later in a line is part of the value. With join, a
+    line ending in a backslash continues on the next one."""
+    lines, pending = [], ""
+    for raw in text.splitlines():
+        if join and raw.rstrip().endswith("\\"):
+            pending += raw.rstrip()[:-1] + " "
+            continue
+        line, pending = (pending + raw).strip(), ""
+        if line and not line.startswith(markers):
+            lines.append(line)
+    if pending.strip() and not pending.strip().startswith(markers):
         lines.append(pending.strip())
     return lines
 

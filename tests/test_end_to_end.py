@@ -146,6 +146,13 @@ class EndToEndTest(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertFalse((tmp / "out" / "Whonix-T").exists())
 
+    def test_workstation_check_stops_the_conversion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp, ws_files={"usr/sbin/dhclient": "#!/bin/sh\n"})
+            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "out"), "--keep-guest-network"]), 1)
+            self.assertFalse((tmp / "out" / "Whonix-T").exists())
+
     def test_unpatchable_gateway_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)

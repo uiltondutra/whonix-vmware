@@ -7,8 +7,9 @@ https://www.whonix.org/wiki/VMware and the README. Run it with
   signature    the OVA's OpenPGP signature
   ovf          the VMs, their network layout and the manifest
   guestfs      reading the guest disks offline (debugfs)
-  syntax       readers for Tor and systemd files
+  syntax       readers for Tor, systemd and ifupdown/sysctl files
   gateway      check: the Gateway is a Tor client only
+  workstation  check: the Workstation reaches only the Gateway
   guestnet     the Gateway's address on VMware NAT
   vmx          the VMware machine files
   convert      one whole conversion

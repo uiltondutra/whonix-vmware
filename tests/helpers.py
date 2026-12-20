@@ -130,7 +130,7 @@ def guest_files(role: str, changes: dict | None = None) -> dict:
     """A working Gateway or Workstation's files, with changes merged in (a
     None value removes a file)."""
     base = ({guestnet.GUEST_INTERFACES.lstrip("/"): INTERFACES, **GATEWAY_TOR} if role == "gateway" else
-            {"etc/hostname": "host\n", "usr/local/sbin/.keep": ""})
+            {"etc/hostname": "host\n", "usr/local/sbin/.keep": "", **WORKSTATION_NET})
     merged = {**base, **(changes or {})}
     return {k: v for k, v in merged.items() if v is not None}
 
@@ -206,6 +206,32 @@ def listing(folder: Path) -> list[str]:
 
 class Link(str):
     """A symlink to this target, in a test disk's file list."""
+
+
+# A Workstation network setup like the real Whonix 18 images: fixed
+# addresses, the Gateway as its only route, no DHCP, no IPv6 autoconfiguration.
+WS_INTERFACES = """auto lo
+iface lo inet loopback
+auto eth0
+iface eth0 inet static
+       address 10.152.152.11
+       netmask 255.255.192.0
+       gateway 10.152.152.10
+#auto eth0
+#iface eth0 inet dhcp
+iface eth0 inet6 static
+       address fd19:c33d:88bc::11
+       gateway fd19:c33d:88bc::10
+       netmask 96
+"""
+
+
+WORKSTATION_NET = {
+    "etc/network/interfaces": "# interfaces(5)\nsource /etc/network/interfaces.d/*\n",
+    "etc/network/interfaces.d/30_non-qubes-whonix": WS_INTERFACES,
+    "usr/lib/sysctl.d/990-security-misc.conf": "net.ipv6.conf.*.accept_ra=0\n",
+    "etc/systemd/system/multi-user.target.wants/networking.service": "[Unit]\n",
+}
 
 
 # A client-only Gateway, laid out like the real Whonix 18 images.

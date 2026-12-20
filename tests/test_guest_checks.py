@@ -1,4 +1,4 @@
-"""The Gateway check on real (tiny) disk images, and guest path resolution."""
+"""Both guest checks on real (tiny) disk images, and guest path resolution."""
 
 import tempfile
 import unittest
@@ -10,7 +10,7 @@ from whonix_vmware import common, convert, guestfs
 
 
 class GuestCheckTest(unittest.TestCase):
-    """The Gateway check on real ext4 disks: each change to
+    """The Gateway and Workstation checks on real ext4 disks: each change to
     a working guest must be refused, naming the file and line responsible."""
 
     def problems(self, role, changes):
@@ -29,6 +29,7 @@ class GuestCheckTest(unittest.TestCase):
         # Whonix includes a file it only generates at boot (from the .base file).
         generated = "%include /usr/share/tor/tor-service-defaults-torrc.anondist\n"
         self.assertEqual(self.problems("gateway", {"etc/torrc.d/70_ws_gw_dynamic.conf": generated}), [])
+        self.assertEqual(self.problems("workstation", {}), [])
 
     def test_linked_dropin_through_relative_linked_parent(self):
         # /opt/current is /opt/versions/v1, so "/opt/current/.." is /opt/versions.
@@ -136,6 +137,49 @@ class GuestCheckTest(unittest.TestCase):
                               "50_user.conf: GATEWAY_ALLOW_INCOMING_OR_PORT=1"),
             "no firewall settings": ({"etc/whonix_firewall.d/30_whonix_gateway_default.conf": None},
                                      "no Whonix firewall settings"),
+        })
+
+    def test_workstation_refusals(self):
+        ifaces = "etc/network/interfaces.d/30_non-qubes-whonix"
+        self.check_cases("workstation", {
+            "dhcp": ({ifaces: "auto lo\niface lo inet loopback\nauto eth0\niface eth0 inet dhcp\n"},
+                     "iface eth0 inet dhcp"),
+            "dhcp in the main file": ({"etc/network/interfaces": "source /etc/network/interfaces.d/*\n"
+                                                                "iface eth1 inet dhcp\n"}, "iface eth1 inet dhcp"),
+            "no network settings": ({ifaces: None}, "no fixed IPv4 address for eth0"),
+            "dhcp client": ({"usr/sbin/dhclient": "#!/bin/sh\n"}, "/usr/sbin/dhclient is installed"),
+            "networkd": ({"etc/systemd/system/multi-user.target.wants/systemd-networkd.service": "[Unit]\n"},
+                         "systemd-networkd is enabled"),
+            "NetworkManager": ({"etc/NetworkManager/NetworkManager.conf": "[main]\n"}, "/etc/NetworkManager exists"),
+            "relative source": ({"etc/network/interfaces": "source interfaces.d/*\n",
+                                 "etc/network/interfaces.d/40_x": "iface eth0 inet dhcp\n"}, "iface eth0 inet dhcp"),
+            "continued source": ({"etc/network/interfaces": "source /etc/network/interfaces.d/* \\\n"
+                                                            "  /etc/network/more\n",
+                                  "etc/network/more": "iface eth0 inet dhcp\n"}, "iface eth0 inet dhcp"),
+            # Linux resolves /etc/network/l before "..": these lead to /srv/a/more.
+            "source through a linked folder": ({"etc/network/interfaces": "source /etc/network/interfaces.d/*\n"
+                                                                          "source /etc/network/l/../more\n",
+                                                "etc/network/l": Link("/srv/a/b"), "srv/a/b/keep": "",
+                                                "srv/a/more": "iface eth0 inet dhcp\n"}, "iface eth0 inet dhcp"),
+            "relative wildcard source through a linked folder": ({"etc/network/interfaces":
+                                                                  "source /etc/network/interfaces.d/*\n"
+                                                                  "source l/../mo*\n",
+                                                                  "etc/network/l": Link("../../srv/a/b"),
+                                                                  "srv/a/b/keep": "",
+                                                                  "srv/a/more": "iface eth0 inet dhcp\n"},
+                                                                 "iface eth0 inet dhcp"),
+            "wildcard folder": ({"etc/network/interfaces": "source /etc/net*/interfaces.d/*\n",
+                                 "etc/network/interfaces.d/40_x": "iface eth0 inet dhcp\n"}, "iface eth0 inet dhcp"),
+            "relative source-directory": ({"etc/network/interfaces": "source /etc/network/interfaces.d/*\n"
+                                                                     "source-directory extra\n",
+                                           "etc/network/extra/a-b_1": "iface eth0 inet dhcp\n"},
+                                          "iface eth0 inet dhcp"),
+            "unresolvable source": ({"etc/network/interfaces": "source /etc/network/interfaces.d/*\n"
+                                                              "source $HOME/x\n"}, "cannot be resolved"),
+            "missing source": ({"etc/network/interfaces": "source /etc/network/interfaces.d/*\n"
+                                                         "source /etc/network/missing\n"}, "cannot be resolved"),
+            "router advertisements": ({"usr/lib/sysctl.d/990-security-misc.conf": None},
+                                      "router advertisements are not turned off for eth0"),
         })
 
 

@@ -29,12 +29,17 @@ from .guestnet import GatewayNet, NatPlan, patch_guest_network
 from .ovf import VM, Layout, Manifest, copy_verified, parse_manifest, parse_ovf, validate_layout
 from .signature import WHONIX_SIGNING_KEY_FPR, verify_signature
 from .vmx import is_workstation, random_pvn_id, render_vmx
+from .workstation import workstation_network_problems
 
 GUEST_CHECKS = {
     "gateway": (gateway_client_problems,
                 "the Gateway is not set up as a Tor client only (it could relay traffic for others, act as "
                 "an exit or bridge, or accept incoming connections)",
                 "no relay, exit or bridge settings found; no incoming connections allowed"),
+    "workstation": (workstation_network_problems,
+                    "the Workstation's network is not limited to the Gateway (with a wrongly attached "
+                    "adapter it could reach the internet directly)",
+                    "fixed internal addresses, the Gateway as only next hop, no DHCP"),
 }
 
 
@@ -165,8 +170,7 @@ def _convert_vm(vm: VM, tar: tarfile.TarFile, manifest: Manifest, vm_dir: Path, 
                 if res.returncode != 0:
                     raise ConversionError(f"qemu-img failed: {res.stderr.strip()}")
                 raw.unlink()
-                if not is_workstation(vm):
-                    check_guest("gateway", flat, work)
+                check_guest("workstation" if is_workstation(vm) else "gateway", flat, work)
                 if plan and nat_nics:
                     patch_guest_network(flat, nat_nics, plan, work)
                     print(f"    set eth{nat_nics[0]} to {plan[0]}/{plan[1]} via {plan[2]}")
