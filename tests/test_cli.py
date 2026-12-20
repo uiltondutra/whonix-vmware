@@ -17,5 +17,13 @@ class RemovedOptionsTest(unittest.TestCase):
                 cli.build_parser().parse_args(["x.ova", *extra])
 
 
+class DesktopIntegrationHelpTest(unittest.TestCase):
+    def test_help_matches_the_wayland_limit(self):
+        text = " ".join(cli.build_parser().format_help().split())
+        self.assertIn("screen resizing", text)
+        self.assertIn("copy and paste does not work", text)
+        self.assertNotIn("allow clipboard", text)
+
+
 if __name__ == "__main__":
     unittest.main()

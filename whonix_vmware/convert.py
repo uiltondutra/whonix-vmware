@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import IO
 
 from .common import ConversionError, run
+from .desktop import GUEST_DESKTOP_SETUP_PATH, add_desktop_setup
 from .gateway import gateway_client_problems
 from .guestfs import convert_disk, guest_image
 from .guestnet import GatewayNet, NatPlan, patch_guest_network
@@ -150,6 +151,7 @@ def _convert_vm(vm: VM, tar: tarfile.TarFile, manifest: Manifest, vm_dir: Path, 
     work = vm_dir.parent / f".{vm.name}.work"
     work.mkdir(parents=True)
     vm_dir.mkdir()
+    desktop = False
     try:
         disk_files = []
         nat_nics = [n for n, (kind, _) in enumerate(vm.nics) if kind == "nat"]
@@ -174,6 +176,10 @@ def _convert_vm(vm: VM, tar: tarfile.TarFile, manifest: Manifest, vm_dir: Path, 
                 if plan and nat_nics:
                     patch_guest_network(flat, nat_nics, plan, work)
                     print(f"    set eth{nat_nics[0]} to {plan[0]}/{plan[1]} via {plan[2]}")
+                if args.desktop_integration and is_workstation(vm):
+                    desktop = add_desktop_setup(flat, work)
+                    print(f"    added {GUEST_DESKTOP_SETUP_PATH} for screen resizing (experimental)" if desktop
+                          else "    note: no desktop in this guest; desktop integration skipped")
                 convert_disk(flat, vm_dir / name, src_format="raw")
                 flat.unlink()
             else:
@@ -181,7 +187,7 @@ def _convert_vm(vm: VM, tar: tarfile.TarFile, manifest: Manifest, vm_dir: Path, 
                 raw.unlink()
             disk_files.append(name)
         vmx = vm_dir / f"{vm.name}.vmx"
-        vmx.write_text(render_vmx(vm, disk_files, args.hw_version, lan_pvn))
+        vmx.write_text(render_vmx(vm, disk_files, args.hw_version, lan_pvn, desktop))
         os.chmod(vmx, 0o644)
     finally:
         shutil.rmtree(work, ignore_errors=True)

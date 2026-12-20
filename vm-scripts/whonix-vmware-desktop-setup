@@ -1,0 +1,312 @@
+#!/bin/bash
+# Written by whonix2vmware. EXPERIMENTAL.
+# Installs VMware Tools (open-vm-tools) with only these parts enabled:
+# clipboard, screen resizing and the VMware power button (shut down or
+# restart from VMware). Every other plugin is disabled, and the tools refuse
+# to start if that ever changes (for example after a package upgrade).
+#
+# Run it from Whonix's sysmaint session: https://www.whonix.org/wiki/Sysmaint
+#   sudo whonix-vmware-desktop-setup          install or repair
+#   sudo whonix-vmware-desktop-setup --set-display 1920x1080 1.25
+#   whonix-vmware-desktop-setup --check       verify, change nothing
+set -euo pipefail
+
+SELF=/usr/local/sbin/whonix-vmware-desktop-setup
+PLUGIN_ROOT=${W2V_PLUGIN_ROOT:-/usr/lib/x86_64-linux-gnu/open-vm-tools/plugins}
+TOOLS_CONF=${W2V_TOOLS_CONF:-/etc/vmware-tools/tools.conf}
+DROPIN=${W2V_DROPIN:-/etc/systemd/system/open-vm-tools.service.d/whonix2vmware.conf}
+AUTOSTART=/etc/xdg/autostart/vmware-user.desktop
+OUR_AUTOSTART=/etc/xdg/autostart/whonix-vmware-user.desktop
+RESIZE_CONFIG=/etc/wlr-resize-watcher.d
+SCALE_AUTOSTART=/etc/xdg/autostart/whonix-vmware-scale.desktop
+
+allowed=(
+  vmsvc/libresolutionKMS.so
+  vmsvc/libpowerOps.so
+  vmusr/libdndcp.so
+  vmusr/libresolutionSet.so
+  vmusr/libdesktopEvents.so
+)
+
+# Known plugins, disabled before the packages are unpacked.
+disable=(
+  vmsvc/libguestInfo.so
+  vmsvc/libappInfo.so
+  vmsvc/libcomponentMgr.so
+  vmsvc/libdeployPkgPlugin.so
+  vmsvc/libgdp.so
+  vmsvc/libguestStore.so
+  vmsvc/libvmbackup.so
+  vmsvc/libtimeSync.so
+  common/libvix.so
+  common/libhgfsServer.so
+)
+
+EXPECTED_CONF=$(cat <<'EOF'
+# Written by whonix2vmware: only clipboard, screen resizing and power button.
+[guestinfo]
+poll-interval=0
+stats-interval=0
+disable-query-diskinfo=true
+disable-perf-mon=true
+
+[appinfo]
+disabled=true
+poll-interval=0
+
+[servicediscovery]
+disabled=true
+
+[containerinfo]
+poll-interval=0
+
+[componentmgr]
+included=none
+poll-interval=0
+
+[globalconf]
+enabled=false
+
+[timeSync]
+disable-all=true
+disable-periodic=true
+
+[guestoperations]
+disabled=true
+
+[deployPkg]
+enable-customization=false
+
+[resolutionKMS]
+enable=true
+
+# Power button only: run no guest scripts on power events.
+[powerops]
+poweron-script=
+poweroff-script=
+resume-script=
+suspend-script=
+EOF
+)
+EXPECTED_DROPIN=$(cat <<'EOF'
+# Written by whonix2vmware: refuse to start unless only allowed plugins exist.
+[Service]
+ExecStartPre=/usr/local/sbin/whonix-vmware-desktop-setup --check
+EOF
+)
+
+is_allowed() {
+  local p
+  for p in "${allowed[@]}"; do [ "$p" = "$1" ] && return 0; done
+  return 1
+}
+
+# Prints plugins outside the allowlist. Fails if the folder cannot be read
+# completely: a scan that did not finish proves nothing.
+unexpected_plugins() {
+  local f list rc=0
+  if [ ! -d "$PLUGIN_ROOT" ]; then
+    echo "whonix-vmware: plugin folder $PLUGIN_ROOT not found" >&2
+    return 1
+  fi
+  list=$(mktemp)
+  find "$PLUGIN_ROOT" -name '*.so' -print0 > "$list" || rc=1
+  if [ "$rc" = 0 ]; then
+    while IFS= read -r -d '' f; do
+      is_allowed "${f#"$PLUGIN_ROOT"/}" || printf '%s\n' "${f#"$PLUGIN_ROOT"/}"
+    done < "$list"
+  else
+    echo "whonix-vmware: could not scan all of $PLUGIN_ROOT" >&2
+  fi
+  rm -f "$list"
+  return "$rc"
+}
+
+check() {
+  local bad=0 p
+  if [ ! -f "$TOOLS_CONF" ] || [ "$(cat "$TOOLS_CONF")" != "$EXPECTED_CONF" ]; then
+    echo "whonix-vmware: $TOOLS_CONF is not the restricted configuration" >&2
+    bad=1
+  fi
+  if [ ! -f "$DROPIN" ] || [ "$(cat "$DROPIN")" != "$EXPECTED_DROPIN" ]; then
+    echo "whonix-vmware: the start-up check ($DROPIN) is missing or changed" >&2
+    bad=1
+  fi
+  local found
+  if ! found=$(unexpected_plugins); then
+    bad=1
+  fi
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    echo "whonix-vmware: plugin outside the allowlist: $p" >&2
+    bad=1
+  done <<< "$found"
+  return "$bad"
+}
+
+enable_dynamic_resolution() {
+  local config_dir=$1
+  mkdir -p -- "$config_dir"
+  # Override Whonix's 40_workstation.conf while preserving its configuration
+  # tool (45) and user overrides (50).
+  printf '%s\n' '# Written by whonix2vmware.' 'enable_dynamic_resolution=true' |
+    install -m 0644 -T /dev/stdin "$config_dir/44_whonix-vmware.conf"
+}
+
+valid_scale() {
+  [[ "$1" =~ ^[0-9]+([.][0-9]+)?$ && "$1" =~ [1-9] ]]
+}
+
+save_display_settings() {
+  local resolution=$1 scale=$2 config_dir=$3 autostart=$4
+  mkdir -p -- "$config_dir" "$(dirname -- "$autostart")"
+  printf '%s\n' '# Written by whonix2vmware.' "standard_default_resolution=\"$resolution\"" |
+    install -m 0644 -T /dev/stdin "$config_dir/48_whonix-vmware-display.conf"
+  install -m 0644 -T /dev/stdin "$autostart" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Whonix VMware display scaling
+Exec=$SELF --apply-scale $scale
+NoDisplay=true
+EOF
+}
+
+# The scale is applied with wlr-randr, which this setup installs. Without
+# it the scale would fail at every login, so say so instead.
+require_wlr_randr() {
+  if ! command -v wlr-randr >/dev/null; then
+    echo "whonix-vmware: wlr-randr is not installed; run 'sudo whonix-vmware-desktop-setup'" \
+      "from the sysmaint session first" >&2
+    return 1
+  fi
+}
+
+apply_display_scale() {
+  local scale=$1 output active_outputs
+  local -a args=()
+  [ -n "${WAYLAND_DISPLAY:-}" ] || return 0
+  require_wlr_randr || return 1
+  active_outputs=$(wlr-randr | awk '
+    /^[^[:space:]]/ { output = $1 }
+    /^[[:space:]]+Enabled:[[:space:]]+yes[[:space:]]*$/ { if (output != "") print output }
+  ')
+  if [ -z "$active_outputs" ]; then
+    echo "whonix-vmware: no enabled Wayland outputs to scale" >&2
+    return 1
+  fi
+  while IFS= read -r output; do
+    args+=(--output "$output" --scale "$scale")
+  done <<< "$active_outputs"
+  wlr-randr "${args[@]}"
+}
+
+case "${1:-}" in
+  --check)
+    if check; then echo "whonix-vmware: OK, only the allowed plugins are present"; exit 0; fi
+    echo "whonix-vmware: run 'sudo whonix-vmware-desktop-setup' from the sysmaint session" >&2
+    exit 1 ;;
+  --start-user)
+    check || exit 1
+    exec /usr/bin/vmware-user-suid-wrapper ;;
+  --set-display)
+    if [[ $# != 3 || ! "$2" =~ ^[1-9][0-9]*x[1-9][0-9]*$ ]] || ! valid_scale "$3"; then
+      echo "usage: sudo whonix-vmware-desktop-setup --set-display WIDTHxHEIGHT SCALE" >&2
+      exit 2
+    fi
+    require_wlr_randr || exit 1 ;;
+  --apply-scale)
+    if [[ $# != 2 ]] || ! valid_scale "$2"; then exit 2; fi
+    apply_display_scale "$2"
+    exit ;;
+  "") ;;
+  *) echo "usage: whonix-vmware-desktop-setup [--check | --set-display WIDTHxHEIGHT SCALE]" >&2; exit 2 ;;
+esac
+
+if [ "$(id -u)" != 0 ]; then
+  if sudo -- "$SELF" "$@"; then exit 0; fi
+  echo "whonix-vmware: setup failed or administrator rights were refused." >&2
+  echo "In Whonix, reboot, choose the sysmaint session in the boot menu, and run it there:" >&2
+  echo "https://www.whonix.org/wiki/Sysmaint" >&2
+  exit 1
+fi
+
+if [ "${1:-}" = --set-display ]; then
+  save_display_settings "$2" "$3" "$RESIZE_CONFIG" "$SCALE_AUTOSTART"
+  echo "Saved default resolution $2 and scale $3. Reboot into the normal session to apply them."
+  exit 0
+fi
+
+finished=0
+on_exit() {
+  if [ "$finished" != 1 ]; then
+    systemctl disable --now open-vm-tools.service >/dev/null 2>&1 || true
+    echo "whonix-vmware: setup did not finish; VMware Tools are left disabled. Run it again." >&2
+  fi
+}
+trap on_exit EXIT
+
+# 1. Nothing may start while the packages are being installed: their
+# services are masked, which no install script can override, until the
+# final check has passed. /usr/sbin/policy-rc.d is shared with every
+# package and with Whonix, so it is left alone.
+HELD_UNITS=(open-vm-tools.service 'run-vmblock\x2dfuse.mount')
+systemctl mask "${HELD_UNITS[@]}" >/dev/null
+
+# Earlier versions of this script blocked services with their own
+# policy-rc.d. One left by an interrupted run would stop services from
+# restarting after every later upgrade, so remove it, but only if it is
+# exactly that file and no package owns it.
+if [ -f /usr/sbin/policy-rc.d ] && [ "$(cat /usr/sbin/policy-rc.d)" = "$(printf '#!/bin/sh\nexit 101')" ] &&
+   ! dpkg -S /usr/sbin/policy-rc.d >/dev/null 2>&1; then
+  echo "whonix-vmware: removing /usr/sbin/policy-rc.d left by an interrupted run" >&2
+  rm -f /usr/sbin/policy-rc.d
+fi
+
+# 2. Guards that exist before the tools do.
+systemctl mask vgauth.service >/dev/null 2>&1 || true
+mkdir -p "$(dirname "$DROPIN")"
+printf '%s\n' "$EXPECTED_DROPIN" > "$DROPIN"
+systemctl daemon-reload
+dpkg-divert --local --rename --divert "$AUTOSTART.disabled" --add "$AUTOSTART" >/dev/null
+cat > "$OUR_AUTOSTART" <<EOF
+[Desktop Entry]
+Type=Application
+Name=VMware clipboard and resizing (restricted)
+Exec=$SELF --start-user
+NoDisplay=true
+EOF
+for p in "${disable[@]}"; do
+  dpkg-divert --local --rename --divert "$PLUGIN_ROOT/$p.disabled" --add "$PLUGIN_ROOT/$p" >/dev/null
+done
+
+# 3. Install (over Tor, like every Whonix download).
+apt-get update
+apt-get install --no-install-recommends -y open-vm-tools open-vm-tools-desktop wlr-randr
+
+# 4. Disable anything else the packages brought, then configure.
+extra=$(unexpected_plugins)
+while IFS= read -r p; do
+  [ -n "$p" ] || continue
+  dpkg-divert --local --rename --divert "$PLUGIN_ROOT/$p.disabled" --add "$PLUGIN_ROOT/$p" >/dev/null
+done <<< "$extra"
+mkdir -p "$(dirname "$TOOLS_CONF")"
+printf '%s\n' "$EXPECTED_CONF" > "$TOOLS_CONF"
+
+# 5. Verify, then start.
+check
+systemctl unmask "${HELD_UNITS[@]}" >/dev/null
+systemctl enable open-vm-tools.service >/dev/null 2>&1
+systemctl restart open-vm-tools.service
+sleep 2
+if ! systemctl is-active --quiet open-vm-tools.service; then
+  echo "whonix-vmware: open-vm-tools did not start; see: journalctl -u open-vm-tools" >&2
+  exit 1
+fi
+enable_dynamic_resolution "$RESIZE_CONFIG"
+finished=1
+
+echo
+echo "Done (experimental). Configured dynamic screen resolution and the VMware power button"
+echo "(shut down/restart only; no power scripts run)."
+echo "Disabled: guest info, app/disk reporting, time sync, host-run commands,"
+echo "shared folders. Reboot into the normal session to use it."

@@ -7,7 +7,7 @@ whonix_vmware package next to this file.
 
 Usage:
   ./whonix2vmware.py Whonix-LXQt-*.ova
-  ./whonix2vmware.py Whonix-LXQt-*.ova --force
+  ./whonix2vmware.py Whonix-LXQt-*.ova --force --desktop-integration
   ./whonix2vmware.py Whonix-CLI-*.ova -o ~/vmware
 """
 

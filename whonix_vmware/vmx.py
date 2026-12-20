@@ -39,7 +39,9 @@ def is_workstation(vm: VM) -> bool:
     return bool(vm.nics) and all(kind == "lan" for kind, _ in vm.nics)
 
 
-def render_vmx(vm: VM, disk_files: list[str], hw_version: int, lan_pvn: str) -> str:
+def render_vmx(vm: VM, disk_files: list[str], hw_version: int, lan_pvn: str, desktop: bool = False) -> str:
+    if desktop and not is_workstation(vm):
+        raise ConversionError(f"{vm.name}: desktop integration is only for Workstation VMs")
     if len(vm.nics) > len(NIC_PCI_SLOTS):
         raise ConversionError(f"{vm.name}: more than {len(NIC_PCI_SLOTS)} NICs is not supported")
     lines = {
@@ -84,8 +86,9 @@ def render_vmx(vm: VM, disk_files: list[str], hw_version: int, lan_pvn: str) -> 
         # Tor may fail to connect without one. Offset 0 = RTC runs on UTC.
         "rtc.diffFromUTC": "0",
         # No host <-> guest data channels.
-        "isolation.tools.copy.disable": "TRUE",
-        "isolation.tools.paste.disable": "TRUE",
+        # Clipboard only with --desktop-integration, and only on a Workstation.
+        "isolation.tools.copy.disable": "FALSE" if desktop else "TRUE",
+        "isolation.tools.paste.disable": "FALSE" if desktop else "TRUE",
         "isolation.tools.dnd.disable": "TRUE",
         "isolation.tools.hgfs.disable": "TRUE",
         "isolation.tools.setGUIOptions.enable": "FALSE",
@@ -98,6 +101,8 @@ def render_vmx(vm: VM, disk_files: list[str], hw_version: int, lan_pvn: str) -> 
         "toolScripts.beforeSuspend": "FALSE",
         "toolScripts.beforePowerOff": "FALSE",
     }
+    if desktop:
+        lines["svga.vramSize"] = str(128 * 2**20)  # room for large auto-fit resolutions
     for n in range(4, 8):
         lines[f"pciBridge{n}.present"] = "TRUE"
         lines[f"pciBridge{n}.virtualDev"] = "pcieRootPort"

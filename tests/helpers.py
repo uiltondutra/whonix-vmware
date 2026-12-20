@@ -10,10 +10,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from whonix_vmware import (
     convert,  # noqa: E402
+    desktop,  # noqa: E402
     guestnet,  # noqa: E402
 )
 
 TOOLS = ["qemu-img", "sfdisk", "mkfs.ext4", "debugfs", "e2fsck", "gpg"]
+
+
+# The desktop setup script, and the tools.conf and drop-in it requires.
+SETUP = desktop.desktop_setup_script()
+
+
+def _heredoc(name: str) -> str:
+    return re.search(rf"^{name}=\$\(cat <<'EOF'\n(.*?)\nEOF\n\)", SETUP, re.M | re.S).group(1) + "\n"
+
+
+TOOLS_CONF = _heredoc("EXPECTED_CONF")
+
+
+DROPIN = _heredoc("EXPECTED_DROPIN")
 
 
 OVF = """<?xml version="1.0"?>
@@ -174,6 +189,13 @@ def read_guest_file(vmdk: Path, guest_path: str, tmp: Path) -> str:
     subprocess.run(["debugfs", "-R", f'dump "{guest_path}" "{out}"', f"{raw}?offset={2048 * 512}"],
                    check=True, capture_output=True)
     return out.read_text()
+
+
+def guest_stat(vmdk: Path, guest_path: str, tmp: Path) -> str:
+    raw = tmp / "stat.raw"
+    subprocess.run(["qemu-img", "convert", "-q", "-O", "raw", str(vmdk), str(raw)], check=True)
+    return subprocess.run(["debugfs", "-R", f"stat {guest_path}", f"{raw}?offset={2048 * 512}"],
+                          check=True, capture_output=True, text=True).stdout
 
 
 def make_signing_key(home: Path, name: str) -> tuple[str, Path]:

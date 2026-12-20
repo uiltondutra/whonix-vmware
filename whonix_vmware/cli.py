@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .common import ConversionError
 from .convert import convert_ova, lock_output
+from .desktop import GUEST_DESKTOP_SETUP_PATH, desktop_setup_script
 from .guestnet import GatewayNet, NatPlan
 
 
@@ -21,6 +22,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", type=Path, default=Path("vmware"),
                    help="output folder (default: ./vmware)")
     p.add_argument("--force", action="store_true", help="replace VMs that already exist in the output")
+    p.add_argument("--desktop-integration", action="store_true",
+                   help="EXPERIMENTAL. Workstation VMs with a desktop (LXQt) only: put the command "
+                        f"{GUEST_DESKTOP_SETUP_PATH} in the guest. Run it once from the sysmaint session for "
+                        "screen resizing and the VMware power button. VMware's clipboard sharing is allowed, "
+                        "but host-guest copy and paste does not work in Whonix 18's Wayland session")
     p.add_argument("--hw-version", type=int, default=21,
                    help="VMware virtual hardware version (default: 21, Workstation 17.5+)")
     p.add_argument("--gateway-address", metavar="ADDR/PREFIX",
@@ -41,7 +47,7 @@ def build_parser() -> argparse.ArgumentParser:
 def require_tools(write_guest: bool) -> None:
     """qemu-img converts every disk; sfdisk and debugfs read the guests
     (both VMs are always checked); e2fsck checks a guest disk after a write
-    (the Gateway's address)."""
+    (the Gateway's address, desktop integration)."""
     needed = ("qemu-img", "sfdisk", "debugfs", *(("e2fsck",) if write_guest else ()))
     if missing := [t for t in needed if not shutil.which(t)]:
         raise ConversionError(f"need {', '.join(missing)} (see the README: What you need)")
@@ -79,7 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     try:
-        require_tools(write_guest=not args.keep_guest_network)
+        require_tools(write_guest=not args.keep_guest_network or args.desktop_integration)
+        if args.desktop_integration:
+            desktop_setup_script()  # stop before converting anything if it is missing
         gateway_net = None
         if not args.keep_guest_network:
             fixed = plan_from_args(args)
@@ -98,4 +106,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     print("Done. Open the .vmx files in VMware Workstation (File > Open). "
           "Start the Gateway before the Workstation.")
+    if args.desktop_integration:
+        print("Desktop integration (experimental): start the Gateway, boot the Workstation into its sysmaint "
+              f"session and run: sudo {GUEST_DESKTOP_SETUP_PATH}")
     return 0

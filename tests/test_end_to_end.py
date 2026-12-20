@@ -1,7 +1,9 @@
 """Whole conversions of a small test OVA, signed with a throwaway key."""
 
+import contextlib
 import fcntl
 import hashlib
+import io
 import os
 import re
 import shutil
@@ -15,7 +17,9 @@ from helpers import (
     DHCPD_CONF,
     NAT_CONF,
     OVF,
+    SETUP,
     guest_files,
+    guest_stat,
     listing,
     make_gpt_ext4_vmdk,
     make_signing_key,
@@ -23,7 +27,7 @@ from helpers import (
     sign,
 )
 
-from whonix_vmware import cli, common, convert, guestfs, guestnet, signature
+from whonix_vmware import cli, common, convert, desktop, guestfs, guestnet, signature
 
 
 class EndToEndTest(unittest.TestCase):
@@ -415,7 +419,7 @@ class EndToEndTest(unittest.TestCase):
             ova = self._make_ova(tmp)
             self.hide_guest_tools()
             for extra in (["--gateway-address", "192.168.1.50/24", "--gateway-router", "192.168.1.1"],
-                          ["--keep-guest-network"]):
+                          ["--keep-guest-network", "--desktop-integration"], ["--keep-guest-network"]):
                 with self.subTest(extra=extra):
                     rc = cli.main([str(ova), "-o", str(tmp / "out"), *extra])
                     self.assertEqual(rc, 1)
@@ -423,13 +427,15 @@ class EndToEndTest(unittest.TestCase):
 
     def test_reading_only_does_not_need_e2fsck(self):
         """e2fsck only checks the disk after a write; --keep-guest-network
-        writes nothing."""
+        without desktop integration writes nothing."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             ova = self._make_ova(tmp)
             self.hide_guest_tools(hidden=("e2fsck",))
             self.assertEqual(cli.main([str(ova), "-o", str(tmp / "a"), "--keep-guest-network"]), 0)
             self.assertEqual(cli.main([str(ova), "-o", str(tmp / "b")]), 1)
+            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "c"), "--keep-guest-network",
+                                       "--desktop-integration"]), 1)
 
     def test_explicit_gateway_address_written_to_guest(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -445,6 +451,40 @@ class EndToEndTest(unittest.TestCase):
                                       guestnet.GUEST_INTERFACES, tmp)
             self.assertIn("address 192.168.1.50", patched)
             self.assertIn("gateway 192.168.1.1", patched)
+
+    def test_desktop_integration_installs_setup_command_in_gui_workstation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            status = "Package: xserver-xorg-core\nStatus: install ok installed\n"
+            ova = self._make_ova(tmp, ws_files={"var/lib/dpkg/status": status})
+            out = tmp / "out"
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                rc = cli.main([str(ova), "-o", str(out), "--desktop-integration",
+                               "--gateway-address", "192.168.1.50/24", "--gateway-router", "192.168.1.1"])
+            self.assertEqual(rc, 0)
+            self.assertIn("screen resizing", printed.getvalue())
+            self.assertNotIn("clipboard allowed", printed.getvalue())
+            ws_dir = out / "Whonix-T" / "Whonix-Workstation-T"
+            gw_dir = out / "Whonix-T" / "Whonix-Gateway-T"
+            script = read_guest_file(ws_dir / "Whonix-Workstation-T.vmdk", desktop.GUEST_DESKTOP_SETUP_PATH, tmp)
+            self.assertEqual(script, SETUP)
+            stat = guest_stat(ws_dir / "Whonix-Workstation-T.vmdk", desktop.GUEST_DESKTOP_SETUP_PATH, tmp)
+            self.assertIn("Mode:  0755", stat)
+            self.assertRegex(stat, r"User:\s+0\s+Group:\s+0")
+            self.assertIn('isolation.tools.paste.disable = "FALSE"', (ws_dir / "Whonix-Workstation-T.vmx").read_text())
+            self.assertIn('isolation.tools.paste.disable = "TRUE"', (gw_dir / "Whonix-Gateway-T.vmx").read_text())
+
+    def test_desktop_integration_skips_workstation_without_desktop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp, ws_files={"var/lib/dpkg/status": "Package: bash\nStatus: install ok installed\n"})
+            out = tmp / "out"
+            rc = cli.main([str(ova), "-o", str(out), "--desktop-integration",
+                           "--keep-guest-network"])
+            self.assertEqual(rc, 0)
+            vmx = (out / "Whonix-T" / "Whonix-Workstation-T" / "Whonix-Workstation-T.vmx").read_text()
+            self.assertIn('isolation.tools.paste.disable = "TRUE"', vmx)
 
     def test_nat_patch_can_be_skipped(self):
         args = cli.build_parser().parse_args(["x.ova", "--keep-guest-network"])
