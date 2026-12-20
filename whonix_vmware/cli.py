@@ -39,9 +39,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def require_tools(write_guest: bool) -> None:
-    """qemu-img converts every disk; sfdisk, debugfs and e2fsck edit the
-    Gateway's disk (its address on VMware NAT)."""
-    needed = ("qemu-img", *(("sfdisk", "debugfs", "e2fsck") if write_guest else ()))
+    """qemu-img converts every disk; sfdisk and debugfs read the guests
+    (the Gateway is always checked); e2fsck checks a guest disk after a write
+    (the Gateway's address)."""
+    needed = ("qemu-img", "sfdisk", "debugfs", *(("e2fsck",) if write_guest else ()))
     if missing := [t for t in needed if not shutil.which(t)]:
         raise ConversionError(f"need {', '.join(missing)} (see the README: What you need)")
 

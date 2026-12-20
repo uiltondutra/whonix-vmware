@@ -1,5 +1,5 @@
-"""One conversion: read and verify the OVA, convert the disks and
-write the VMs.
+"""One conversion: read and verify the OVA, check the guests, convert the
+disks and write the VMs.
 
 The OVA is read once into a private snapshot while its signature is
 checked; everything after works on that snapshot. A new bundle is built in
@@ -23,11 +23,27 @@ from pathlib import Path
 from typing import IO
 
 from .common import ConversionError, run
-from .guestfs import convert_disk
+from .gateway import gateway_client_problems
+from .guestfs import convert_disk, guest_image
 from .guestnet import GatewayNet, NatPlan, patch_guest_network
 from .ovf import VM, Layout, Manifest, copy_verified, parse_manifest, parse_ovf, validate_layout
 from .signature import WHONIX_SIGNING_KEY_FPR, verify_signature
-from .vmx import random_pvn_id, render_vmx
+from .vmx import is_workstation, random_pvn_id, render_vmx
+
+GUEST_CHECKS = {
+    "gateway": (gateway_client_problems,
+                "the Gateway is not set up as a Tor client only (it could relay traffic for others, act as "
+                "an exit or bridge, or accept incoming connections)",
+                "no relay, exit or bridge settings found; no incoming connections allowed"),
+}
+
+
+def check_guest(role: str, raw: Path, work: Path) -> None:
+    """Refuse the disk if the role's check finds problems."""
+    find, refusal, passed = GUEST_CHECKS[role]
+    if problems := find(guest_image(raw), work):
+        raise ConversionError(f"{refusal}: " + "; ".join(problems))
+    print(f"    checked: {passed}")
 
 
 def _find_member(tar: tarfile.TarFile, suffix: str) -> tarfile.TarInfo | None:
@@ -142,13 +158,15 @@ def _convert_vm(vm: VM, tar: tarfile.TarFile, manifest: Manifest, vm_dir: Path, 
                 copy_verified(disk, src, manifest, dst)
             name = f"{vm.name}.vmdk" if i == 0 else f"{vm.name}-{i}.vmdk"
             if i == 0:
-                # The system disk may be edited, so it is first copied to a
-                # sparse raw file; the vmdk is then built from that copy.
+                # The system disk is always checked, and maybe edited, on a
+                # sparse raw copy; the vmdk is then built from that copy.
                 flat = work / "guest.raw"
                 res = run(["qemu-img", "convert", "-f", "vmdk", "-O", "raw", str(raw), str(flat)])
                 if res.returncode != 0:
                     raise ConversionError(f"qemu-img failed: {res.stderr.strip()}")
                 raw.unlink()
+                if not is_workstation(vm):
+                    check_guest("gateway", flat, work)
                 if plan and nat_nics:
                     patch_guest_network(flat, nat_nics, plan, work)
                     print(f"    set eth{nat_nics[0]} to {plan[0]}/{plan[1]} via {plan[2]}")

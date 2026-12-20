@@ -136,6 +136,16 @@ class EndToEndTest(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertFalse((tmp / "out" / "Whonix-T").exists())
 
+    def test_gateway_check_stops_the_conversion(self):
+        # with an explicit address too, so the Gateway is also being edited
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp, gw_files={"etc/torrc.d/70_exit.conf": "ORPort 443\n"})
+            rc = cli.main([str(ova), "-o", str(tmp / "out"),
+                           "--gateway-address", "192.168.1.50/24", "--gateway-router", "192.168.1.1"])
+            self.assertEqual(rc, 1)
+            self.assertFalse((tmp / "out" / "Whonix-T").exists())
+
     def test_unpatchable_gateway_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -383,6 +393,36 @@ class EndToEndTest(unittest.TestCase):
             self.assertEqual(cli.main(args), 0)
             (out / "Whonix-T" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmx.lck").mkdir()
             self.assertEqual(cli.main([*args, "--force"]), 1)
+
+    def hide_guest_tools(self, hidden=("sfdisk", "debugfs", "e2fsck")):
+        """Pretend these tools are not installed."""
+        real = shutil.which
+        shutil.which = lambda tool, *a, **kw: None if tool in hidden else real(tool, *a, **kw)
+        self.addCleanup(setattr, shutil, "which", real)
+
+    def test_guest_tools_always_needed(self):
+        """The Gateway is always inspected (client-only check), so even a
+        conversion that edits nothing needs the guest tools."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            self.hide_guest_tools()
+            for extra in (["--gateway-address", "192.168.1.50/24", "--gateway-router", "192.168.1.1"],
+                          ["--keep-guest-network"]):
+                with self.subTest(extra=extra):
+                    rc = cli.main([str(ova), "-o", str(tmp / "out"), *extra])
+                    self.assertEqual(rc, 1)
+                    self.assertFalse((tmp / "out" / "Whonix-T").exists())
+
+    def test_reading_only_does_not_need_e2fsck(self):
+        """e2fsck only checks the disk after a write; --keep-guest-network
+        writes nothing."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            self.hide_guest_tools(hidden=("e2fsck",))
+            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "a"), "--keep-guest-network"]), 0)
+            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "b")]), 1)
 
     def test_explicit_gateway_address_written_to_guest(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -129,7 +129,7 @@ host vmnet8 {
 def guest_files(role: str, changes: dict | None = None) -> dict:
     """A working Gateway or Workstation's files, with changes merged in (a
     None value removes a file)."""
-    base = ({guestnet.GUEST_INTERFACES.lstrip("/"): INTERFACES} if role == "gateway" else
+    base = ({guestnet.GUEST_INTERFACES.lstrip("/"): INTERFACES, **GATEWAY_TOR} if role == "gateway" else
             {"etc/hostname": "host\n", "usr/local/sbin/.keep": ""})
     merged = {**base, **(changes or {})}
     return {k: v for k, v in merged.items() if v is not None}
@@ -207,3 +207,29 @@ def listing(folder: Path) -> list[str]:
 class Link(str):
     """A symlink to this target, in a test disk's file list."""
 
+
+# A client-only Gateway, laid out like the real Whonix 18 images.
+GATEWAY_TOR = {
+    "etc/tor/torrc": Link("torrc.anondist"),  # a symlink, as in the real images
+    "etc/tor/torrc.anondist": "## Tor config\n%include /etc/torrc.d/*.conf\n",
+    "etc/torrc.d/65_gateway.conf": "ControlPort 9052\nCookieAuthentication 1\n",
+    "etc/torrc.d/95_whonix.conf": "%include /usr/local/etc/torrc.d/*.conf\n",
+    "usr/local/etc/torrc.d/README": "user settings go in *.conf files here\n",
+    "usr/share/tor/tor-service-defaults-torrc": "DataDirectory /var/lib/tor\nSocksPort 9050\n",
+    "usr/share/tor/tor-service-defaults-torrc.anondist.base": "SocksPort 10.152.152.10:9100\nDnsPort 127.0.0.1:5400\n",
+    "etc/whonix_firewall.d/30_whonix_gateway_default.conf": (
+        "GATEWAY_ALLOW_INCOMING_OR_PORT=0\nGATEWAY_ALLOW_INCOMING_DIR_PORT=0\n"
+        "GATEWAY_ALLOW_INCOMING_SSH=0\n#EXTERNAL_OPEN_PORTS+=\" 22 \"\n#EXTERNAL_OPEN_ALL=true\n"),
+    "etc/whonix_firewall.d/50_user.conf": "## your settings\n",
+    "usr/lib/systemd/system/tor.service": "[Service]\nType=oneshot\nExecStart=/bin/true\n",
+    "usr/lib/systemd/system/tor@default.service": (
+        "[Service]\nExecStartPre=/usr/bin/tor --defaults-torrc /usr/share/tor/tor-service-defaults-torrc "
+        "-f /etc/tor/torrc --RunAsDaemon 0 --verify-config\n"
+        "ExecStart=/usr/bin/tor --defaults-torrc /usr/share/tor/tor-service-defaults-torrc -f /etc/tor/torrc "
+        "--RunAsDaemon 0\nExecReload=/bin/kill -HUP ${MAINPID}\n"),
+    # The template for extra instances; unused, since none exist.
+    "usr/lib/systemd/system/tor@.service": (
+        "[Service]\nExecStart=/usr/bin/tor --defaults-torrc /run/tor-instances/%i.defaults "
+        "-f /etc/tor/instances/%i/torrc\n"),
+    "usr/lib/systemd/system/ssh.service": "[Service]\nExecStart=/usr/sbin/sshd -D\n",
+}
