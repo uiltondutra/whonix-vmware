@@ -12,6 +12,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import (
     DHCPD_CONF,
@@ -131,6 +132,17 @@ class EndToEndTest(unittest.TestCase):
             raw = tmp / "ws.raw"
             subprocess.run(["qemu-img", "convert", "-O", "raw", str(ws), str(raw)], check=True)
             self.assertIsNone(guestfs.guest_file_kind(f"{raw}?offset={2048 * 512}", "/etc/systemcheck.d"))
+
+    def test_default_output_is_vmwares_vm_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            home = tmp / "home"
+            (home / ".vmware").mkdir(parents=True)
+            (home / ".vmware" / "preferences").write_text(f'prefvmx.defaultVMPath = "{tmp / "VMs"}"\n')
+            with mock.patch.dict(os.environ, {"HOME": str(home)}):
+                self.assertEqual(cli.main([str(ova), "--keep-guest-network"]), 0)
+            self.assertTrue((tmp / "VMs" / "Whonix-T" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmx").is_file())
 
     def test_each_conversion_gets_its_own_segment(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -461,6 +473,20 @@ class EndToEndTest(unittest.TestCase):
             self.hide_guest_tools(hidden=("e2fsck",))
             self.assertEqual(cli.main([str(ova), "-o", str(tmp / "a"), "--keep-guest-network"]), 1)
             self.assertFalse((tmp / "a" / "Whonix-T").exists())
+
+    def memsize(self, out: Path, vm: str) -> str:
+        return re.search(r'^memsize = "(\d+)"', (out / "Whonix-T" / vm / f"{vm}.vmx").read_text(), re.M).group(1)
+
+    def test_workstation_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)  # the image gives the Workstation 2048 MiB and the Gateway 772
+            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "a"), "--keep-guest-network"]), 0)
+            self.assertEqual(self.memsize(tmp / "a", "Whonix-Workstation-T"), "3072")  # 3 GB by default
+            self.assertEqual(self.memsize(tmp / "a", "Whonix-Gateway-T"), "772")  # the Gateway keeps the image's
+            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "b"), "--keep-guest-network",
+                                       "--workstation-memory", "6144"]), 0)
+            self.assertEqual(self.memsize(tmp / "b", "Whonix-Workstation-T"), "6144")
 
     def test_explicit_gateway_address_written_to_guest(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import re
 import shutil
 import sys
 import tarfile
@@ -16,17 +17,29 @@ from .desktop import GUEST_DESKTOP_SETUP_PATH, desktop_setup_script
 from .guestnet import GatewayNet, NatPlan
 
 
+def memory_mib(value: str) -> int:
+    """A Workstation memory size in MiB: VMware needs a multiple of 4, and less
+    than 1 GiB is too little for Whonix's desktop."""
+    if not value.isdigit() or int(value) < 1024 or int(value) % 4:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a size in MiB of at least 1024 and a multiple of 4")
+    return int(value)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Convert Whonix VirtualBox OVA images to VMware Workstation VMs.")
     p.add_argument("ova", nargs="+", type=Path, help="Whonix .ova file(s)")
-    p.add_argument("-o", "--output", type=Path, default=Path("vmware"),
-                   help="output folder (default: ./vmware)")
+    p.add_argument("-o", "--output", type=Path,
+                   help="output folder (default: VMware Workstation's default folder for VMs, set in its "
+                        "preferences, or ~/vmware)")
     p.add_argument("--force", action="store_true", help="replace VMs that already exist in the output")
     p.add_argument("--desktop-integration", action="store_true",
                    help="EXPERIMENTAL. Workstation VMs with a desktop (LXQt) only: put the command "
                         f"{GUEST_DESKTOP_SETUP_PATH} in the guest. Run it once from the sysmaint session for "
                         "screen resizing and the VMware power button. VMware's clipboard sharing is allowed, "
                         "but host-guest copy and paste does not work in Whonix 18's Wayland session")
+    p.add_argument("--workstation-memory", type=memory_mib, default=3072, metavar="MIB",
+                   help="the Workstation's memory in MiB (default: 3072, 3 GB). The Gateway keeps the "
+                        "amount from the Whonix image")
     p.add_argument("--hw-version", type=int, default=21,
                    help="VMware virtual hardware version (default: 21, Workstation 17.5+)")
     p.add_argument("--gateway-address", metavar="ADDR/PREFIX",
@@ -42,6 +55,25 @@ def build_parser() -> argparse.ArgumentParser:
                    help="do not check the image's OpenPGP signature (not recommended)")
     p.add_argument("--vmware-config-dir", type=Path, default=Path("/etc/vmware"), help=argparse.SUPPRESS)
     return p
+
+
+def default_output() -> Path:
+    """VMware Workstation's default folder for new VMs: prefvmx.defaultVMPath
+    in ~/.vmware/preferences, or ~/vmware, Workstation's own default on Linux,
+    when that is not set to an absolute path."""
+    prefs = Path.home() / ".vmware" / "preferences"
+    try:
+        text = prefs.read_text(errors="replace")
+    except FileNotFoundError:
+        text = ""
+    for line in text.splitlines():
+        m = re.fullmatch(r'\s*prefvmx\.defaultVMPath\s*=\s*"(.*)"\s*', line)
+        if m:
+            # VMware writes a few characters (such as # and |) as |XX in hex.
+            value = re.sub(r"\|([0-9A-Fa-f]{2})", lambda h: chr(int(h.group(1), 16)), m.group(1))
+            if value.startswith("/"):
+                return Path(value)
+    return Path.home() / "vmware"
 
 
 def require_tools() -> None:
@@ -86,6 +118,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         require_tools()
+        if args.output is None:
+            args.output = default_output()
+            print(f"Creating the VMs in VMware's folder for VMs: {args.output}")
         if args.desktop_integration:
             desktop_setup_script()  # stop before converting anything if it is missing
         gateway_net = None

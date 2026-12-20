@@ -239,6 +239,7 @@ def _convert_source(ova: Path, source: Path, bundle: Path, out_root: Path, args:
         copy_verified(ovf_member.name, io.BytesIO(ovf_bytes), manifest)
         vms = parse_ovf(ovf_bytes.decode("utf-8"))
         layout = validate_layout(vms)
+        layout.workstation.memory_mb = args.workstation_memory
         for vm in vms:
             for disk in vm.disks:
                 if disk not in manifest:
