@@ -1,0 +1,10 @@
+# Development settings only. whonix2vmware has no dependencies and is not
+# installed: run ./whonix2vmware.py from this folder.
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+output-format = "concise"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "I"]

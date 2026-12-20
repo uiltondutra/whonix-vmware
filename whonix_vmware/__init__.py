@@ -1,0 +1,14 @@
+"""Convert Whonix VirtualBox OVA images into VMware Workstation VMs.
+
+EXPERIMENTAL. Whonix does not support VMware; see
+https://www.whonix.org/wiki/VMware and the README. Run it with
+./whonix2vmware.py; the modules, in the order a conversion uses them:
+
+  signature    the OVA's OpenPGP signature
+  ovf          the VMs, their network layout and the manifest
+  guestfs      reading the guest disks offline (debugfs)
+  guestnet     the Gateway's address on VMware NAT
+  vmx          the VMware machine files
+  convert      one whole conversion
+  cli          the command line
+"""

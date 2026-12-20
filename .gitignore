@@ -1,0 +1,14 @@
+# Whonix downloads (large, and not ours to redistribute)
+*.ova
+*.ova.asc
+*.sha512sums
+*.sha512sums.sig
+derivative.asc
+derivative.pub
+
+# Converted VMs
+vmware/
+
+# Python
+__pycache__/
+*.pyc

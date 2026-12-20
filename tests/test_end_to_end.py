@@ -1,0 +1,408 @@
+"""Whole conversions of a small test OVA, signed with a throwaway key."""
+
+import fcntl
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+from helpers import (
+    DHCPD_CONF,
+    NAT_CONF,
+    OVF,
+    guest_files,
+    listing,
+    make_gpt_ext4_vmdk,
+    make_signing_key,
+    read_guest_file,
+    sign,
+)
+
+from whonix_vmware import cli, common, convert, guestfs, guestnet, signature
+
+
+class EndToEndTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.keys = Path(tempfile.mkdtemp(prefix="w2v-keys-"))
+        cls.home = cls.keys / "whonix"
+        cls.fpr, cls.pub = make_signing_key(cls.home, "Whonix")
+        cls.real_fpr = signature.WHONIX_SIGNING_KEY_FPR
+        signature.WHONIX_SIGNING_KEY_FPR = cls.fpr  # the test key plays Whonix's signing key
+
+    @classmethod
+    def tearDownClass(cls):
+        signature.WHONIX_SIGNING_KEY_FPR = cls.real_fpr
+        subprocess.run(["gpgconf", "--homedir", str(cls.home), "--kill", "all"], capture_output=True)
+        shutil.rmtree(cls.keys, ignore_errors=True)
+
+    def _make_ova(self, tmp: Path, ws_files: dict[str, str] | None = None,
+                  gw_files: dict[str, str] | None = None, unlisted: str | None = None,
+                  name: str = "Whonix-T.ova") -> Path:
+        src = tmp / f"src-{name}"
+        src.mkdir()
+        names = ["Whonix-Gateway-T-disk001.vmdk", "Whonix-Workstation-T-disk002.vmdk"]
+        # gw_files is merged into a working Gateway; a None value removes a file.
+        make_gpt_ext4_vmdk(src / names[0], guest_files("gateway", gw_files), tmp)
+        make_gpt_ext4_vmdk(src / names[1], guest_files("workstation", ws_files), tmp)
+        (src / "t.ovf").write_text(OVF)
+        mf = "".join(f"SHA1 ({p.name}) = {hashlib.sha1(p.read_bytes()).hexdigest()}\n"
+                     for p in [src / "t.ovf", *(src / n for n in names)] if p.name != unlisted)
+        (src / "t.mf").write_text(mf)
+        ova = tmp / name
+        with tarfile.open(ova, "w") as tar:
+            for n in ["t.ovf", *names, "t.mf"]:
+                tar.add(src / n, arcname=n)
+        sign(self.home, ova)
+        shutil.copy(self.pub, tmp / "derivative.asc")
+        return ova
+
+    def _vmware_cfg(self, tmp: Path) -> Path:
+        cfg = tmp / "etc-vmware"
+        (cfg / "vmnet8" / "nat").mkdir(parents=True)
+        (cfg / "vmnet8" / "nat" / "nat.conf").write_text(NAT_CONF)
+        (cfg / "vmnet8" / "dhcpd").mkdir(parents=True)
+        (cfg / "vmnet8" / "dhcpd" / "dhcpd.conf").write_text(DHCPD_CONF)
+        return cfg
+
+    @staticmethod
+    def pvn_of(vmx: Path) -> set[str]:
+        return set(re.findall(r'^ethernet\d\.pvnID = "([^"]+)"', vmx.read_text(), re.M))
+
+    def test_converts_synthetic_ova(self):
+        with tempfile.TemporaryDirectory(prefix="with space ") as tmp:
+            tmp = Path(tmp)  # a space in the path must not break the guest edit
+            ova = self._make_ova(tmp)
+            cfg = self._vmware_cfg(tmp)
+            out = tmp / "out dir"
+            rc = cli.main([str(ova), "-o", str(out), "--vmware-config-dir", str(cfg)])
+            self.assertEqual(rc, 0)
+            for vm in ["Whonix-Gateway-T", "Whonix-Workstation-T"]:
+                vmx = out / "Whonix-T" / vm / f"{vm}.vmx"
+                disk = out / "Whonix-T" / vm / f"{vm}.vmdk"
+                self.assertTrue(vmx.is_file(), vmx)
+                info = subprocess.run(["qemu-img", "info", str(disk)], capture_output=True, text=True,
+                                      check=True).stdout
+                self.assertIn("monolithicSparse", info)
+            self.assertEqual(sorted(p.name for p in (out / "Whonix-T").iterdir()),
+                             ["Whonix-Gateway-T", "Whonix-Workstation-T", "whonix2vmware.json"])
+            patched = read_guest_file(out / "Whonix-T" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmdk",
+                                      guestnet.GUEST_INTERFACES, tmp)
+            self.assertIn("address 192.168.223.15", patched)
+            self.assertIn("gateway 192.168.223.2", patched)
+            self.assertIn("address 10.152.152.10", patched)
+            gw_pvn = self.pvn_of(out / "Whonix-T" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmx")
+            ws_pvn = self.pvn_of(out / "Whonix-T" / "Whonix-Workstation-T" / "Whonix-Workstation-T.vmx")
+            self.assertEqual(len(gw_pvn), 1)
+            self.assertEqual(gw_pvn, ws_pvn)  # the pair shares its own segment
+
+    def test_each_conversion_gets_its_own_segment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            ids = []
+            for out in ("a", "b"):
+                rc = cli.main([str(ova), "-o", str(tmp / out), "--keep-guest-network"])
+                self.assertEqual(rc, 0)
+                ids.append(self.pvn_of(tmp / out / "Whonix-T" / "Whonix-Workstation-T" / "Whonix-Workstation-T.vmx"))
+            self.assertNotEqual(ids[0], ids[1])
+
+    def test_ova_without_manifest_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            stripped = tmp / "stripped" / ova.name
+            stripped.parent.mkdir()
+            with tarfile.open(ova) as src, tarfile.open(stripped, "w") as dst:
+                for member in src.getmembers():
+                    if not member.name.endswith(".mf"):
+                        dst.addfile(member, src.extractfile(member))
+            shutil.copy(ova.parent / "derivative.asc", stripped.parent)
+            sign(self.home, stripped)
+            rc = cli.main([str(stripped), "-o", str(tmp / "out"), "--keep-guest-network"])
+            self.assertEqual(rc, 1)
+            self.assertEqual(listing(tmp / "out"), [])
+
+    def test_unlisted_disk_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp, unlisted="Whonix-Workstation-T-disk002.vmdk")
+            rc = cli.main([str(ova), "-o", str(tmp / "out"), "--keep-guest-network"])
+            self.assertEqual(rc, 1)
+            self.assertFalse((tmp / "out" / "Whonix-T").exists())
+
+    def test_unpatchable_gateway_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp, gw_files={guestnet.GUEST_INTERFACES.lstrip("/"): None})  # no interfaces file
+            out = tmp / "out"
+            rc = cli.main([str(ova), "-o", str(out),
+                           "--vmware-config-dir", str(self._vmware_cfg(tmp))])
+            self.assertEqual(rc, 1)
+            self.assertFalse((out / "Whonix-T").exists())
+
+    def test_force_keeps_old_bundle_when_conversion_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            out = tmp / "out"
+            args = [str(ova), "-o", str(out), "--keep-guest-network"]
+            self.assertEqual(cli.main(args), 0)
+            bundle = out / "Whonix-T"
+            before = {p.relative_to(bundle): p.read_bytes() for p in bundle.rglob("*.vmx")}
+            real = convert.convert_disk
+            calls = []
+
+            def failing(*a, **kw):
+                calls.append(a)
+                if len(calls) == 2:
+                    raise common.ConversionError("simulated failure")
+                return real(*a, **kw)
+
+            convert.convert_disk = failing
+            try:
+                self.assertEqual(cli.main([*args, "--force"]), 1)
+            finally:
+                convert.convert_disk = real
+            after = {p.relative_to(bundle): p.read_bytes() for p in bundle.rglob("*.vmx")}
+            self.assertEqual(before, after)
+            self.assertEqual(listing(out), ["Whonix-T"])  # no leftovers
+
+    # --- signatures
+
+    def test_signature_from_another_key_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            _, other_pub = make_signing_key(tmp / "other", "Mallory")
+            sign(tmp / "other", ova)
+            shutil.copy(other_pub, tmp / "derivative.asc")
+            rc = cli.main([str(ova), "-o", str(tmp / "out"), "--keep-guest-network"])
+            subprocess.run(["gpgconf", "--homedir", str(tmp / "other"), "--kill", "all"], capture_output=True)
+            self.assertEqual(rc, 1)
+            self.assertEqual(listing(tmp / "out"), [])  # nothing converted
+
+    def test_tampered_image_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            with open(ova, "ab") as f:
+                f.write(b"\0" * 512)
+            rc = cli.main([str(ova), "-o", str(tmp / "out"), "--keep-guest-network"])
+            self.assertEqual(rc, 1)
+
+    def test_signature_for_another_file_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            sign(self.home, ova, notation="Whonix-Other.ova")
+            rc = cli.main([str(ova), "-o", str(tmp / "out"), "--keep-guest-network"])
+            self.assertEqual(rc, 1)
+
+    def test_signature_without_file_name_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            sign(self.home, ova, notation="")
+            rc = cli.main([str(ova), "-o", str(tmp / "out"), "--keep-guest-network"])
+            self.assertEqual(rc, 1)
+
+    def test_converts_the_bytes_it_verified(self):
+        """Swapping the file after the signature check must not change what is converted."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            evil = self._make_ova(tmp, ws_files={"etc/evil": "x\n"}, name="evil.ova")
+            real = convert.verify_signature
+            seen = {}
+
+            def verify_then_swap(*a, **kw):
+                result = real(*a, **kw)
+                shutil.copy(evil, ova)  # an attacker replaces the file right after the check
+                seen["called"] = True
+                return result
+
+            convert.verify_signature = verify_then_swap
+            try:
+                rc = cli.main([str(ova), "-o", str(tmp / "out"),
+                               "--keep-guest-network"])
+            finally:
+                convert.verify_signature = real
+            self.assertTrue(seen)
+            self.assertEqual(rc, 0)
+            ws = tmp / "out" / "Whonix-T" / "Whonix-Workstation-T" / "Whonix-Workstation-T.vmdk"
+            raw = tmp / "ws.raw"
+            subprocess.run(["qemu-img", "convert", "-O", "raw", str(ws), str(raw)], check=True)
+            self.assertIsNone(guestfs.guest_file_kind(f"{raw}?offset={2048 * 512}", "/etc/evil"))
+
+    def test_failed_run_keeps_the_lock_file(self):
+        """Deleting the lock file on failure would let a second run lock a new
+        file at the same path while the first still holds the old one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            Path(f"{ova}.asc").unlink()  # fails after the lock is taken
+            out = tmp / "new-out"
+            real = cli.lock_output
+            inodes = {}
+
+            def remember(out_root):
+                handle = real(out_root)
+                inodes["held"] = os.fstat(handle.fileno()).st_ino
+                return handle
+
+            cli.lock_output = remember
+            try:
+                rc = cli.main([str(ova), "-o", str(out), "--keep-guest-network"])
+            finally:
+                cli.lock_output = real
+            self.assertEqual(rc, 1)
+            self.assertEqual((out / convert.LOCK_FILE).stat().st_ino, inodes["held"])
+
+    def test_second_conversion_into_same_folder_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            out = tmp / "out"
+            out.mkdir()
+            active = out / ".Other.new-abc123"  # staging of a conversion that is still running
+            active.mkdir()
+            with open(out / convert.LOCK_FILE, "w") as held:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                rc = cli.main([str(ova), "-o", str(out), "--keep-guest-network"])
+            self.assertEqual(rc, 1)
+            self.assertTrue(active.exists())
+            self.assertFalse((out / "Whonix-T").exists())
+
+    def test_missing_signature_refused_unless_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            Path(f"{ova}.asc").unlink()
+            base = [str(ova), "-o", str(tmp / "out"), "--keep-guest-network"]
+            self.assertEqual(cli.main(base), 1)
+            self.assertEqual(cli.main([*base, "--skip-signature-check"]), 0)
+
+    # --- interrupted replacement
+
+    def test_interrupted_replacement_is_recovered(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            out = tmp / "out"
+            leftover = out / ".Whonix-T.old-abc123"  # the only copy, after a crash mid-swap
+            leftover.mkdir(parents=True)
+            (leftover / "marker").write_text("only copy")
+            (out / ".Whonix-T.new-def456").mkdir()  # an incomplete staging folder
+            args = [str(ova), "-o", str(out), "--keep-guest-network"]
+            self.assertEqual(cli.main(args), 1)  # restored, so now it "already exists"
+            self.assertEqual((out / "Whonix-T" / "marker").read_text(), "only copy")
+            self.assertEqual(listing(out), ["Whonix-T"])
+
+    def test_stale_backup_removed_when_bundle_exists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            out = tmp / "out"
+            args = [str(ova), "-o", str(out), "--keep-guest-network"]
+            self.assertEqual(cli.main(args), 0)
+            (out / ".Whonix-T.old-abc123").mkdir()  # crash after publishing the new bundle
+            self.assertEqual(cli.main([*args, "--force"]), 0)
+            self.assertEqual(listing(out), ["Whonix-T"])
+
+    def test_lock_appearing_during_conversion_keeps_old_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            out = tmp / "out"
+            args = [str(ova), "-o", str(out), "--keep-guest-network"]
+            self.assertEqual(cli.main(args), 0)
+            bundle = out / "Whonix-T"
+            before = sorted(str(p.relative_to(bundle)) for p in bundle.rglob("*"))
+            real = convert.convert_disk
+
+            def open_in_vmware(*a, **kw):
+                (bundle / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmx.lck").mkdir(exist_ok=True)
+                return real(*a, **kw)
+
+            convert.convert_disk = open_in_vmware
+            try:
+                self.assertEqual(cli.main([*args, "--force"]), 1)
+            finally:
+                convert.convert_disk = real
+            (bundle / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmx.lck").rmdir()
+            self.assertEqual(sorted(str(p.relative_to(bundle)) for p in bundle.rglob("*")), before)
+            self.assertEqual(listing(out), ["Whonix-T"])
+
+    # --- Gateway addresses
+
+    def test_each_gateway_gets_its_own_address(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            cfg = self._vmware_cfg(tmp)
+            out = tmp / "out"
+            addrs = {}
+            for name in ("Whonix-A.ova", "Whonix-B.ova"):
+                ova = self._make_ova(tmp, name=name)
+                self.assertEqual(cli.main([str(ova), "-o", str(out),
+                                           "--vmware-config-dir", str(cfg)]), 0)
+                bundle = out / name.removesuffix(".ova")
+                patched = read_guest_file(bundle / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmdk",
+                                          guestnet.GUEST_INTERFACES, tmp)
+                addrs[name] = re.search(r"address (192\.168\.223\.\d+)", patched).group(1)
+            self.assertEqual(addrs, {"Whonix-A.ova": "192.168.223.15", "Whonix-B.ova": "192.168.223.16"})
+            # Converting A again keeps its address instead of taking a new one.
+            ova = tmp / "Whonix-A.ova"
+            self.assertEqual(cli.main([str(ova), "-o", str(out), "--force",
+                                       "--vmware-config-dir", str(cfg)]), 0)
+            patched = read_guest_file(out / "Whonix-A" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmdk",
+                                      guestnet.GUEST_INTERFACES, tmp)
+            self.assertIn("address 192.168.223.15", patched)
+
+    def test_explicit_address_used_by_another_gateway_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            out = tmp / "out"
+            explicit = ["--gateway-address", "192.168.1.50/24", "--gateway-router", "192.168.1.1"]
+            a = self._make_ova(tmp, name="Whonix-A.ova")
+            self.assertEqual(cli.main([str(a), "-o", str(out), *explicit]), 0)
+            b = self._make_ova(tmp, name="Whonix-B.ova")
+            self.assertEqual(cli.main([str(b), "-o", str(out), *explicit]), 1)
+
+    def test_force_refuses_vm_in_use(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            out = tmp / "out"
+            args = [str(ova), "-o", str(out), "--keep-guest-network"]
+            self.assertEqual(cli.main(args), 0)
+            (out / "Whonix-T" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmx.lck").mkdir()
+            self.assertEqual(cli.main([*args, "--force"]), 1)
+
+    def test_explicit_gateway_address_written_to_guest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            out = tmp / "out"
+            rc = cli.main([str(ova), "-o", str(out), "--hw-version", "19",
+                           "--gateway-address", "192.168.1.50/24", "--gateway-router", "192.168.1.1"])
+            self.assertEqual(rc, 0)
+            vmx = (out / "Whonix-T" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmx").read_text()
+            self.assertIn('virtualHW.version = "19"', vmx)
+            patched = read_guest_file(out / "Whonix-T" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmdk",
+                                      guestnet.GUEST_INTERFACES, tmp)
+            self.assertIn("address 192.168.1.50", patched)
+            self.assertIn("gateway 192.168.1.1", patched)
+
+    def test_nat_patch_can_be_skipped(self):
+        args = cli.build_parser().parse_args(["x.ova", "--keep-guest-network"])
+        self.assertTrue(args.keep_guest_network)
+
+
+if __name__ == "__main__":
+    unittest.main()
