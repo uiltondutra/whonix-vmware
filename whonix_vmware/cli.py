@@ -44,11 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def require_tools(write_guest: bool) -> None:
+def require_tools() -> None:
     """qemu-img converts every disk; sfdisk and debugfs read the guests
-    (both VMs are always checked); e2fsck checks a guest disk after a write
-    (the Gateway's address, desktop integration)."""
-    needed = ("qemu-img", "sfdisk", "debugfs", *(("e2fsck",) if write_guest else ()))
+    (both VMs are always checked); e2fsck checks a guest disk after each
+    write (both VMs get the systemcheck setting)."""
+    needed = ("qemu-img", "sfdisk", "debugfs", "e2fsck")
     if missing := [t for t in needed if not shutil.which(t)]:
         raise ConversionError(f"need {', '.join(missing)} (see the README: What you need)")
 
@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
 
     try:
-        require_tools(write_guest=not args.keep_guest_network or args.desktop_integration)
+        require_tools()
         if args.desktop_integration:
             desktop_setup_script()  # stop before converting anything if it is missing
         gateway_net = None

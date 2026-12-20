@@ -11,6 +11,7 @@ https://www.whonix.org/wiki/VMware and the README. Run it with
   gateway      check: the Gateway is a Tor client only
   workstation  check: the Workstation reaches only the Gateway
   guestnet     the Gateway's address on VMware NAT
+  systemcheck  hiding Whonix's VMware-unsupported warning
   desktop      optional clipboard and screen resizing
   vmx          the VMware machine files
   convert      one whole conversion

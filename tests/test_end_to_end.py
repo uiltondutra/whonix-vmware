@@ -27,7 +27,7 @@ from helpers import (
     sign,
 )
 
-from whonix_vmware import cli, common, convert, desktop, guestfs, guestnet, signature
+from whonix_vmware import cli, common, convert, desktop, guestfs, guestnet, signature, systemcheck
 
 
 class EndToEndTest(unittest.TestCase):
@@ -104,6 +104,33 @@ class EndToEndTest(unittest.TestCase):
             ws_pvn = self.pvn_of(out / "Whonix-T" / "Whonix-Workstation-T" / "Whonix-Workstation-T.vmx")
             self.assertEqual(len(gw_pvn), 1)
             self.assertEqual(gw_pvn, ws_pvn)  # the pair shares its own segment
+            for vm in ["Whonix-Gateway-T", "Whonix-Workstation-T"]:
+                disk = out / "Whonix-T" / vm / f"{vm}.vmdk"
+                with self.subTest(vm):
+                    conf = read_guest_file(disk, systemcheck.SYSTEMCHECK_CONF, tmp)
+                    self.assertIn('systemcheck_skip_functions+=" check_virtualizer "', conf)
+                    stat = guest_stat(disk, systemcheck.SYSTEMCHECK_CONF, tmp)
+                    self.assertIn("Mode:  0644", stat)  # systemcheck refuses world-writable files
+                    self.assertRegex(stat, r"User:\s+0\s+Group:\s+0")
+
+    def test_vmware_warning_hidden_with_keep_guest_network(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "out"), "--keep-guest-network"]), 0)
+            ws = tmp / "out" / "Whonix-T" / "Whonix-Workstation-T" / "Whonix-Workstation-T.vmdk"
+            self.assertIn("check_virtualizer", read_guest_file(ws, systemcheck.SYSTEMCHECK_CONF, tmp))
+
+    def test_guest_without_systemcheck_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            gone = {"etc/systemcheck.d/30_default.conf": None}
+            ova = self._make_ova(tmp, gw_files=gone, ws_files=gone)
+            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "out"), "--keep-guest-network"]), 0)
+            ws = tmp / "out" / "Whonix-T" / "Whonix-Workstation-T" / "Whonix-Workstation-T.vmdk"
+            raw = tmp / "ws.raw"
+            subprocess.run(["qemu-img", "convert", "-O", "raw", str(ws), str(raw)], check=True)
+            self.assertIsNone(guestfs.guest_file_kind(f"{raw}?offset={2048 * 512}", "/etc/systemcheck.d"))
 
     def test_each_conversion_gets_its_own_segment(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -425,17 +452,15 @@ class EndToEndTest(unittest.TestCase):
                     self.assertEqual(rc, 1)
                     self.assertFalse((tmp / "out" / "Whonix-T").exists())
 
-    def test_reading_only_does_not_need_e2fsck(self):
-        """e2fsck only checks the disk after a write; --keep-guest-network
-        without desktop integration writes nothing."""
+    def test_e2fsck_always_needed(self):
+        """Both VMs get the systemcheck setting, so a disk is always written
+        and then checked, even with --keep-guest-network."""
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             ova = self._make_ova(tmp)
             self.hide_guest_tools(hidden=("e2fsck",))
-            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "a"), "--keep-guest-network"]), 0)
-            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "b")]), 1)
-            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "c"), "--keep-guest-network",
-                                       "--desktop-integration"]), 1)
+            self.assertEqual(cli.main([str(ova), "-o", str(tmp / "a"), "--keep-guest-network"]), 1)
+            self.assertFalse((tmp / "a" / "Whonix-T").exists())
 
     def test_explicit_gateway_address_written_to_guest(self):
         with tempfile.TemporaryDirectory() as tmp:

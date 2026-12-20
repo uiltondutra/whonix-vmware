@@ -146,6 +146,7 @@ def guest_files(role: str, changes: dict | None = None) -> dict:
     None value removes a file)."""
     base = ({guestnet.GUEST_INTERFACES.lstrip("/"): INTERFACES, **GATEWAY_TOR} if role == "gateway" else
             {"etc/hostname": "host\n", "usr/local/sbin/.keep": "", **WORKSTATION_NET})
+    base["etc/systemcheck.d/30_default.conf"] = 'systemcheck_skip_functions=""\n'  # as in the real images
     merged = {**base, **(changes or {})}
     return {k: v for k, v in merged.items() if v is not None}
 
@@ -186,6 +187,7 @@ def read_guest_file(vmdk: Path, guest_path: str, tmp: Path) -> str:
     raw = tmp / "check.raw"
     subprocess.run(["qemu-img", "convert", "-q", "-O", "raw", str(vmdk), str(raw)], check=True)
     out = tmp / "check.out"
+    out.unlink(missing_ok=True)  # never read an earlier file when this one is missing
     subprocess.run(["debugfs", "-R", f'dump "{guest_path}" "{out}"', f"{raw}?offset={2048 * 512}"],
                    check=True, capture_output=True)
     return out.read_text()

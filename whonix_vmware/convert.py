@@ -29,6 +29,7 @@ from .guestfs import convert_disk, guest_image
 from .guestnet import GatewayNet, NatPlan, patch_guest_network
 from .ovf import VM, Layout, Manifest, copy_verified, parse_manifest, parse_ovf, validate_layout
 from .signature import WHONIX_SIGNING_KEY_FPR, verify_signature
+from .systemcheck import SYSTEMCHECK_CONF, hide_vmware_warning
 from .vmx import is_workstation, random_pvn_id, render_vmx
 from .workstation import workstation_network_problems
 
@@ -176,6 +177,8 @@ def _convert_vm(vm: VM, tar: tarfile.TarFile, manifest: Manifest, vm_dir: Path, 
                 if plan and nat_nics:
                     patch_guest_network(flat, nat_nics, plan, work)
                     print(f"    set eth{nat_nics[0]} to {plan[0]}/{plan[1]} via {plan[2]}")
+                if hide_vmware_warning(flat, work):
+                    print(f"    added {SYSTEMCHECK_CONF}: systemcheck no longer warns that VMware is unsupported")
                 if args.desktop_integration and is_workstation(vm):
                     desktop = add_desktop_setup(flat, work)
                     print(f"    added {GUEST_DESKTOP_SETUP_PATH} for screen resizing (experimental)" if desktop
