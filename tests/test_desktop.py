@@ -201,8 +201,9 @@ class GuestSetupCheckTest(unittest.TestCase):
             if unreadable:
                 (tmp / "plugins" / unreadable).mkdir(parents=True)
                 (tmp / "plugins" / unreadable).chmod(0)
-            env = {"PATH": "/usr/bin:/bin", "W2V_PLUGIN_ROOT": str(tmp / "plugins"),
-                   "W2V_TOOLS_CONF": str(tmp / "tools.conf"), "W2V_DROPIN": str(tmp / "dropin.conf")}
+            env = {"PATH": "/usr/bin:/bin", "WHONIX_VMWARE_PLUGIN_ROOT": str(tmp / "plugins"),
+                   "WHONIX_VMWARE_TOOLS_CONF": str(tmp / "tools.conf"),
+                   "WHONIX_VMWARE_DROPIN": str(tmp / "dropin.conf")}
             try:
                 return subprocess.run(["bash", str(script), "--check"], env=env, capture_output=True).returncode
             finally:

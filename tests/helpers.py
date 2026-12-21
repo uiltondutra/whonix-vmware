@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # Conversions write VMware's preferences in the home folder: never let a test
 # reach the real one.
-_HOME = tempfile.mkdtemp(prefix="w2v-home-")
+_HOME = tempfile.mkdtemp(prefix="whonix-vmware-home-")
 os.environ["HOME"] = _HOME
 atexit.register(shutil.rmtree, _HOME, True)
 
@@ -155,7 +155,7 @@ def guest_files(role: str, changes: dict | None = None) -> dict:
     """A working Gateway or Workstation's files, with changes merged in (a
     None value removes a file)."""
     base = ({guestnet.GUEST_INTERFACES.lstrip("/"): INTERFACES, **GATEWAY_TOR} if role == "gateway" else
-            {"etc/hostname": "host\n", "usr/local/sbin/.keep": "", **WORKSTATION_NET})
+            {"etc/hostname": "host\n", "usr/local/sbin/.keep": "", "usr/local/bin/.keep": "", **WORKSTATION_NET})
     base["etc/systemcheck.d/30_default.conf"] = 'systemcheck_skip_functions=""\n'  # as in the real images
     merged = {**base, **(changes or {})}
     return {k: v for k, v in merged.items() if v is not None}

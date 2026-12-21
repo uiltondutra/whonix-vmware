@@ -167,6 +167,19 @@ def write_guest_file(img: str, guest_path: str, text: str, uid: int, gid: int, m
     local.unlink()
 
 
+def write_guest_symlink(img: str, guest_path: str, target: str) -> None:
+    """Create a symlink in an ext4 image (replacing nothing), then check the
+    result."""
+    if guest_file_kind(img, guest_path) is not None:
+        raise ConversionError(f"{guest_path} already exists in the guest")
+    res = run(["debugfs", "-w", "-R", f"symlink {debugfs_quote(guest_path)} {debugfs_quote(target)}", img])
+    if guest_file_kind(img, guest_path) != "link" or guest_link_target(img, guest_path) != target:
+        raise ConversionError(f"creating the link {guest_path} in the guest failed: {res.stderr.strip()}")
+    fsck = run(["e2fsck", "-fn", img])
+    if fsck.returncode != 0:
+        raise ConversionError(f"guest filesystem check failed after linking {guest_path}:\n{fsck.stdout}{fsck.stderr}")
+
+
 def list_guest_dir(img: str, guest_path: str) -> dict[str, str] | None:
     """{name: kind} of a guest folder (kind: file | link | dir | other), or
     None if the folder does not exist."""

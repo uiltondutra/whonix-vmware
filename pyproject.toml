@@ -1,5 +1,5 @@
-# Development settings only. whonix2vmware has no dependencies and is not
-# installed: run ./whonix2vmware.py from this folder.
+# Development settings only. This project has no dependencies and is not
+# installed: run ./convert-whonix.py from this folder.
 
 [tool.ruff]
 line-length = 120

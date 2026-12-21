@@ -20,8 +20,8 @@ SYSTEMCHECK_CONF = f"{SYSTEMCHECK_DIR}/40_whonix-vmware.conf"
 
 
 SYSTEMCHECK_SETTINGS = """\
-## Added by whonix2vmware. Whonix does not support VMware, and the README
-## of whonix2vmware says so; this only hides that one systemcheck warning.
+## Added by whonix-vmware. Whonix does not support VMware, and the README
+## of whonix-vmware says so; this only hides that one systemcheck warning.
 ## Delete this file to see it again.
 systemcheck_skip_functions+=" check_virtualizer "
 """

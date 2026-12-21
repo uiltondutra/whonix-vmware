@@ -28,13 +28,13 @@ from helpers import (
     sign,
 )
 
-from whonix_vmware import cli, common, convert, desktop, guestfs, guestnet, prefs, signature, systemcheck
+from whonix_vmware import cli, common, convert, desktop, guestfs, guestnet, isolation, prefs, signature, systemcheck
 
 
 class EndToEndTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.keys = Path(tempfile.mkdtemp(prefix="w2v-keys-"))
+        cls.keys = Path(tempfile.mkdtemp(prefix="whonix-vmware-keys-"))
         cls.home = cls.keys / "whonix"
         cls.fpr, cls.pub = make_signing_key(cls.home, "Whonix")
         cls.real_fpr = signature.WHONIX_SIGNING_KEY_FPR
@@ -95,7 +95,7 @@ class EndToEndTest(unittest.TestCase):
                                       check=True).stdout
                 self.assertIn("monolithicSparse", info)
             self.assertEqual(sorted(p.name for p in (out / "Whonix-T").iterdir()),
-                             ["Whonix-Gateway-T", "Whonix-Workstation-T", "whonix2vmware.json"])
+                             ["Whonix-Gateway-T", "Whonix-Workstation-T", "whonix-vmware.json"])
             patched = read_guest_file(out / "Whonix-T" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmdk",
                                       guestnet.GUEST_INTERFACES, tmp)
             self.assertIn("address 192.168.223.15", patched)
@@ -143,6 +143,22 @@ class EndToEndTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {"HOME": str(home)}):
                 self.assertEqual(cli.main([str(ova), "--keep-guest-network"]), 0)
             self.assertTrue((tmp / "VMs" / "Whonix-T" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmx").is_file())
+
+    def test_isolation_probes_copied_into_the_workstation_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            out = tmp / "out"
+            self.assertEqual(cli.main([str(ova), "-o", str(out), "--keep-guest-network"]), 0)
+            ws = out / "Whonix-T" / "Whonix-Workstation-T" / "Whonix-Workstation-T.vmdk"
+            gw = out / "Whonix-T" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmdk"
+            source = (Path(__file__).resolve().parent.parent / "vm-scripts" /
+                      "whonix-vmware-isolation-probes").read_text()
+            self.assertEqual(read_guest_file(ws, isolation.GUEST_PROBES_PATH, tmp), source)
+            stat = guest_stat(ws, isolation.GUEST_PROBES_PATH, tmp)
+            self.assertIn("Mode:  0755", stat)
+            self.assertRegex(stat, r"User:\s+0\s+Group:\s+0")
+            self.assertNotIn("Inode:", guest_stat(gw, isolation.GUEST_PROBES_PATH, tmp))
 
     def test_lan_segment_named_in_vmware(self):
         with tempfile.TemporaryDirectory() as tmp:

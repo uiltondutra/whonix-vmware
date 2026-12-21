@@ -6,9 +6,9 @@ https://www.whonix.org/wiki/VMware and the README. The code is in the
 whonix_vmware package next to this file.
 
 Usage:
-  ./whonix2vmware.py Whonix-LXQt-*.ova
-  ./whonix2vmware.py Whonix-LXQt-*.ova --force --desktop-integration
-  ./whonix2vmware.py Whonix-CLI-*.ova -o ~/vmware
+  ./convert-whonix.py Whonix-LXQt-*.ova
+  ./convert-whonix.py Whonix-LXQt-*.ova --force --desktop-integration
+  ./convert-whonix.py Whonix-CLI-*.ova -o ~/vmware
 """
 
 import sys

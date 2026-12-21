@@ -59,7 +59,7 @@ def verify_signature(image: Path, signature: Path, key_file: Path, snapshot: Pat
         if not f.is_file():
             raise ConversionError(f"{what} {f} not found; download it from the Whonix website "
                                   "(see the README, step 2) or pass --skip-signature-check")
-    home = Path(tempfile.mkdtemp(prefix="w2v-gpg-"))
+    home = Path(tempfile.mkdtemp(prefix="whonix-vmware-gpg-"))
     try:
         home.chmod(0o700)
         base = ["gpg", "--batch", "--no-tty", "--no-autostart", "--homedir", str(home)]

@@ -2,7 +2,7 @@
 
 EXPERIMENTAL. Whonix does not support VMware; see
 https://www.whonix.org/wiki/VMware and the README. Run it with
-./whonix2vmware.py; the modules, in the order a conversion uses them:
+./convert-whonix.py; the modules, in the order a conversion uses them:
 
   signature    the OVA's OpenPGP signature
   ovf          the VMs, their network layout and the manifest
@@ -15,6 +15,8 @@ https://www.whonix.org/wiki/VMware and the README. Run it with
   desktop      optional screen resizing
   vmx          the VMware machine files
   prefs        naming the LAN segment in VMware's preferences
+  isolation    the isolation check, ./check-isolation.py
+  testvm       the throwaway test VM it builds for step 2
   convert      one whole conversion
   cli          the command line
 """

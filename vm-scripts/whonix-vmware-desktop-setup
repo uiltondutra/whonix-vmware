@@ -1,5 +1,5 @@
 #!/bin/bash
-# Written by whonix2vmware. EXPERIMENTAL.
+# Written by whonix-vmware. EXPERIMENTAL.
 # Installs VMware Tools (open-vm-tools) with only these parts enabled:
 # clipboard, screen resizing and the VMware power button (shut down or
 # restart from VMware). Every other plugin is disabled, and the tools refuse
@@ -12,9 +12,9 @@
 set -euo pipefail
 
 SELF=/usr/local/sbin/whonix-vmware-desktop-setup
-PLUGIN_ROOT=${W2V_PLUGIN_ROOT:-/usr/lib/x86_64-linux-gnu/open-vm-tools/plugins}
-TOOLS_CONF=${W2V_TOOLS_CONF:-/etc/vmware-tools/tools.conf}
-DROPIN=${W2V_DROPIN:-/etc/systemd/system/open-vm-tools.service.d/whonix2vmware.conf}
+PLUGIN_ROOT=${WHONIX_VMWARE_PLUGIN_ROOT:-/usr/lib/x86_64-linux-gnu/open-vm-tools/plugins}
+TOOLS_CONF=${WHONIX_VMWARE_TOOLS_CONF:-/etc/vmware-tools/tools.conf}
+DROPIN=${WHONIX_VMWARE_DROPIN:-/etc/systemd/system/open-vm-tools.service.d/whonix-vmware.conf}
 AUTOSTART=/etc/xdg/autostart/vmware-user.desktop
 OUR_AUTOSTART=/etc/xdg/autostart/whonix-vmware-user.desktop
 RESIZE_CONFIG=/etc/wlr-resize-watcher.d
@@ -43,7 +43,7 @@ disable=(
 )
 
 EXPECTED_CONF=$(cat <<'EOF'
-# Written by whonix2vmware: only clipboard, screen resizing and power button.
+# Written by whonix-vmware: only clipboard, screen resizing and power button.
 [guestinfo]
 poll-interval=0
 stats-interval=0
@@ -89,7 +89,7 @@ suspend-script=
 EOF
 )
 EXPECTED_DROPIN=$(cat <<'EOF'
-# Written by whonix2vmware: refuse to start unless only allowed plugins exist.
+# Written by whonix-vmware: refuse to start unless only allowed plugins exist.
 [Service]
 ExecStartPre=/usr/local/sbin/whonix-vmware-desktop-setup --check
 EOF
@@ -149,7 +149,7 @@ enable_dynamic_resolution() {
   mkdir -p -- "$config_dir"
   # Override Whonix's 40_workstation.conf while preserving its configuration
   # tool (45) and user overrides (50).
-  printf '%s\n' '# Written by whonix2vmware.' 'enable_dynamic_resolution=true' |
+  printf '%s\n' '# Written by whonix-vmware.' 'enable_dynamic_resolution=true' |
     install -m 0644 -T /dev/stdin "$config_dir/44_whonix-vmware.conf"
 }
 
@@ -160,7 +160,7 @@ valid_scale() {
 save_display_settings() {
   local resolution=$1 scale=$2 config_dir=$3 autostart=$4
   mkdir -p -- "$config_dir" "$(dirname -- "$autostart")"
-  printf '%s\n' '# Written by whonix2vmware.' "standard_default_resolution=\"$resolution\"" |
+  printf '%s\n' '# Written by whonix-vmware.' "standard_default_resolution=\"$resolution\"" |
     install -m 0644 -T /dev/stdin "$config_dir/48_whonix-vmware-display.conf"
   install -m 0644 -T /dev/stdin "$autostart" <<EOF
 [Desktop Entry]

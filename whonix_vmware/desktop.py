@@ -27,10 +27,10 @@ def desktop_setup_script() -> str:
     """The desktop setup command to put into the Workstation."""
     src = GUEST_DESKTOP_SETUP_SOURCE
     if src.is_symlink() or not src.is_file():
-        raise ConversionError(f"{src} is missing; it comes with whonix2vmware.py (download the whole project)")
+        raise ConversionError(f"{src} is missing; it comes with convert-whonix.py (download the whole project)")
     text = src.read_text()
     if not text.startswith("#!/bin/bash\n") or f"SELF={GUEST_DESKTOP_SETUP_PATH}\n" not in text:
-        raise ConversionError(f"{src} is not the whonix2vmware desktop setup script")
+        raise ConversionError(f"{src} is not this project's desktop setup script")
     return text
 
 

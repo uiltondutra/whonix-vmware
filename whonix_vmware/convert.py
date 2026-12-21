@@ -28,6 +28,7 @@ from .desktop import GUEST_DESKTOP_SETUP_PATH, add_desktop_setup
 from .gateway import gateway_client_problems
 from .guestfs import convert_disk, guest_image
 from .guestnet import GatewayNet, NatPlan, patch_guest_network
+from .isolation import GUEST_PROBES_PATH, add_isolation_probes
 from .ovf import VM, Layout, Manifest, copy_verified, parse_manifest, parse_ovf, validate_layout
 from .signature import WHONIX_SIGNING_KEY_FPR, verify_signature
 from .systemcheck import SYSTEMCHECK_CONF, hide_vmware_warning
@@ -73,13 +74,13 @@ def _in_use(bundle: Path) -> list[Path]:
     return sorted(bundle.rglob("*.lck")) if bundle.exists() else []
 
 
-RECORD = "whonix2vmware.json"
+RECORD = "whonix-vmware.json"
 
 
-LOCK_FILE = ".whonix2vmware.lock"
+LOCK_FILE = ".whonix-vmware.lock"
 
 
-SNAPSHOT_PREFIX = ".whonix2vmware-snapshot-"
+SNAPSHOT_PREFIX = ".whonix-vmware-snapshot-"
 
 
 def lock_output(out_root: Path):
@@ -92,7 +93,7 @@ def lock_output(out_root: Path):
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         handle.close()
-        raise ConversionError(f"another whonix2vmware is converting into {out_root}; "
+        raise ConversionError(f"another convert-whonix.py is converting into {out_root}; "
                               "wait for it to finish") from None
     return handle
 
@@ -180,6 +181,8 @@ def _convert_vm(vm: VM, tar: tarfile.TarFile, manifest: Manifest, vm_dir: Path, 
                     print(f"    set eth{nat_nics[0]} to {plan[0]}/{plan[1]} via {plan[2]}")
                 if hide_vmware_warning(flat, work):
                     print(f"    added {SYSTEMCHECK_CONF}: systemcheck no longer warns that VMware is unsupported")
+                if is_workstation(vm) and add_isolation_probes(flat, work):
+                    print(f"    added {GUEST_PROBES_PATH} for ./check-isolation.py")
                 if args.desktop_integration and is_workstation(vm):
                     desktop = add_desktop_setup(flat, work)
                     print(f"    added {GUEST_DESKTOP_SETUP_PATH} for screen resizing (experimental)" if desktop
