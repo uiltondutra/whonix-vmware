@@ -11,6 +11,7 @@ import tarfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from . import prefs
 from .common import ConversionError
 from .convert import convert_ova, lock_output
 from .desktop import GUEST_DESKTOP_SETUP_PATH, desktop_setup_script
@@ -61,16 +62,14 @@ def default_output() -> Path:
     """VMware Workstation's default folder for new VMs: prefvmx.defaultVMPath
     in ~/.vmware/preferences, or ~/vmware, Workstation's own default on Linux,
     when that is not set to an absolute path."""
-    prefs = Path.home() / ".vmware" / "preferences"
     try:
-        text = prefs.read_text(errors="replace")
+        text = prefs.preferences_file().read_text(errors="replace")
     except FileNotFoundError:
         text = ""
     for line in text.splitlines():
         m = re.fullmatch(r'\s*prefvmx\.defaultVMPath\s*=\s*"(.*)"\s*', line)
         if m:
-            # VMware writes a few characters (such as # and |) as |XX in hex.
-            value = re.sub(r"\|([0-9A-Fa-f]{2})", lambda h: chr(int(h.group(1), 16)), m.group(1))
+            value = prefs.unescape(m.group(1))
             if value.startswith("/"):
                 return Path(value)
     return Path.home() / "vmware"

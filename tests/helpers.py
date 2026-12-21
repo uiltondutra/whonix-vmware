@@ -1,14 +1,24 @@
 """Shared test data and helpers: a small Whonix-like OVF, tiny ext4 disk
 images, throwaway signing keys."""
 
+import atexit
+import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from whonix_vmware import (
+# Conversions write VMware's preferences in the home folder: never let a test
+# reach the real one.
+_HOME = tempfile.mkdtemp(prefix="w2v-home-")
+os.environ["HOME"] = _HOME
+atexit.register(shutil.rmtree, _HOME, True)
+
+from whonix_vmware import (  # noqa: E402
     convert,  # noqa: E402
     desktop,  # noqa: E402
     guestnet,  # noqa: E402

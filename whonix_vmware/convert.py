@@ -22,6 +22,7 @@ import tempfile
 from pathlib import Path
 from typing import IO
 
+from . import prefs
 from .common import ConversionError, run
 from .desktop import GUEST_DESKTOP_SETUP_PATH, add_desktop_setup
 from .gateway import gateway_client_problems
@@ -278,6 +279,22 @@ def _convert_source(ova: Path, source: Path, bundle: Path, out_root: Path, args:
             shutil.rmtree(old, ignore_errors=True)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
+    _name_segment(segment, lan_pvn)
     for vm in (layout.gateway, layout.workstation):
         print(f"    -> {bundle / vm.name / (vm.name + '.vmx')}")
     return layout
+
+
+def _name_segment(segment: str, lan_pvn: str) -> None:
+    """Show the pair's LAN segment by name in VMware's settings window. The
+    VMs are joined by its id either way, so a failure here is only a note."""
+    try:
+        prefs.name_segment(segment, lan_pvn)
+    except OSError as e:
+        print(f"    note: could not name the LAN segment in VMware's preferences ({e}). The VMs work, but "
+              "VMware's settings window says a LAN segment must be selected: click Cancel there, and "
+              "never switch the network adapter to NAT or Bridged")
+        return
+    print(f"    named the LAN segment '{segment}' in VMware's preferences")
+    if prefs.vmware_is_open():
+        print("    note: close VMware Workstation and open it again to see the segment's name")

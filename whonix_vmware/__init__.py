@@ -12,8 +12,9 @@ https://www.whonix.org/wiki/VMware and the README. Run it with
   workstation  check: the Workstation reaches only the Gateway
   guestnet     the Gateway's address on VMware NAT
   systemcheck  hiding Whonix's VMware-unsupported warning
-  desktop      optional clipboard and screen resizing
+  desktop      optional screen resizing
   vmx          the VMware machine files
+  prefs        naming the LAN segment in VMware's preferences
   convert      one whole conversion
   cli          the command line
 """

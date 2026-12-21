@@ -28,7 +28,7 @@ from helpers import (
     sign,
 )
 
-from whonix_vmware import cli, common, convert, desktop, guestfs, guestnet, signature, systemcheck
+from whonix_vmware import cli, common, convert, desktop, guestfs, guestnet, prefs, signature, systemcheck
 
 
 class EndToEndTest(unittest.TestCase):
@@ -143,6 +143,45 @@ class EndToEndTest(unittest.TestCase):
             with mock.patch.dict(os.environ, {"HOME": str(home)}):
                 self.assertEqual(cli.main([str(ova), "--keep-guest-network"]), 0)
             self.assertTrue((tmp / "VMs" / "Whonix-T" / "Whonix-Gateway-T" / "Whonix-Gateway-T.vmx").is_file())
+
+    def test_lan_segment_named_in_vmware(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            home = tmp / "home"
+            (home / ".vmware").mkdir(parents=True)
+            prefs_file = home / ".vmware" / "preferences"
+            prefs_file.write_text('.encoding = "UTF-8"\n')
+            with mock.patch.dict(os.environ, {"HOME": str(home)}), mock.patch.object(prefs, "vmware_is_open",
+                                                                                   return_value=False):
+                self.assertEqual(cli.main([str(ova), "-o", str(tmp / "out"), "--keep-guest-network"]), 0)
+            vmx = (tmp / "out" / "Whonix-T" / "Whonix-Workstation-T" / "Whonix-Workstation-T.vmx").read_text()
+            pvn = re.search(r'^ethernet0\.pvnID = "(.*)"', vmx, re.M).group(1)
+            text = prefs_file.read_text()
+            self.assertIn('pref.namedPVNs0.name = "Whonix Whonix-T"', text)
+            self.assertIn(f'pref.namedPVNs0.pvnID = "{pvn}"', text)
+
+    def test_vmware_preferences_problems_do_not_fail_the_conversion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            home = tmp / "home"
+            home.mkdir()
+            (home / ".vmware").write_text("not a folder")  # so the preferences can't be written
+            printed = io.StringIO()
+            with mock.patch.dict(os.environ, {"HOME": str(home)}), contextlib.redirect_stdout(printed):
+                self.assertEqual(cli.main([str(ova), "-o", str(tmp / "out"), "--keep-guest-network"]), 0)
+            self.assertIn("could not name the LAN segment", printed.getvalue())
+
+    def test_note_when_vmware_is_open(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            ova = self._make_ova(tmp)
+            printed = io.StringIO()
+            with mock.patch.object(prefs, "vmware_is_open", return_value=True), \
+                    contextlib.redirect_stdout(printed):
+                self.assertEqual(cli.main([str(ova), "-o", str(tmp / "out"), "--keep-guest-network"]), 0)
+            self.assertIn("close VMware Workstation and open it again", printed.getvalue())
 
     def test_each_conversion_gets_its_own_segment(self):
         with tempfile.TemporaryDirectory() as tmp:
